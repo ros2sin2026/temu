@@ -16,6 +16,7 @@ import { I18N } from "./i18n";
 import { normalize, statusKeys, cls, STATUS_ORDER } from "./model";
 import { Charts, counts } from "./Charts";
 import Products from "./Products.jsx";
+import Admin from "./Admin.jsx";
 import { buildIndex, matchDetail } from "./match";
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./style.css";
@@ -231,6 +232,7 @@ function Table({
     </div>
   );
 }
+const FEATURES = ["accounts", "collection", "export"]; // 메뉴 말고 켜고 끌 수 있는 기능
 const ITEMS = ["orders", "inventory", "products", "sales"];
 // 수집 관리 아래 메뉴: 발주 수집(기존 수집 관리) · 상품 수집 · 매출 수집
 const COLLECT = ["collection", "collectGoods", "collectSales", "collectStock"];
@@ -552,6 +554,9 @@ function Sidebar({
   view,
   setView,
   collects,
+  views,
+  can,
+  admin,
 }) {
   const rows = matching("a");
   // 항목 메뉴는 화살표로만 여닫는다. 항목 전환은 본문 위쪽 탭에서도 할 수 있다.
@@ -576,11 +581,11 @@ function Sidebar({
             className="tab"
             aria-pressed={id ? active.includes(id) : !active.length}
             aria-current={
-              !id && view === "orders" && only("") ? "page" : undefined
+              !id && view === views[0] && only("") ? "page" : undefined
             }
             onClick={() => {
               setActive(id);
-              if (!id || COLLECT.includes(view)) setView("orders");
+              if (!id || !views.includes(view)) setView(views[0] || "none");
             }}
           >
             <span className="row">
@@ -590,9 +595,11 @@ function Sidebar({
                 )}
                 <span className="nmt">{name}</span>
               </span>
-              <span className="n">{group.length}</span>
+              {views.includes("orders") && (
+                <span className="n">{group.length}</span>
+              )}
             </span>
-            <span className="mini">
+            <span className="mini" hidden={!group.length}>
               {statusKeys(c).map((s) => (
                 <i key={s} className={cls(s)} style={{ flex: c[s] }} />
               ))}
@@ -608,7 +615,7 @@ function Sidebar({
         </div>
         {open && (
           <div className="items">
-            {ITEMS.map((key) => (
+            {views.map((key) => (
               <button
                 key={key}
                 className="nav"
@@ -630,20 +637,24 @@ function Sidebar({
     <aside className="side">
       <h1>{L.title}</h1>
       <nav aria-label={L.title}>
-        {scope("")}
-        <button
-          className="navhead"
-          aria-expanded={listOpen}
-          onClick={() => setListOpen(!listOpen)}
-        >
-          {L.thA}
-          <span className="n">{accounts.length}</span>
-        </button>
-        {listOpen && (
-          <div className="accts">
-            {!accounts.length && <p className="navempty">{L.noLoaded}</p>}
-            {accounts.map(({ id }) => scope(id))}
-          </div>
+        {views.length > 0 && scope("")}
+        {can("accounts") && views.length > 0 && (
+          <>
+            <button
+              className="navhead"
+              aria-expanded={listOpen}
+              onClick={() => setListOpen(!listOpen)}
+            >
+              {L.thA}
+              <span className="n">{accounts.length}</span>
+            </button>
+            {listOpen && (
+              <div className="accts">
+                {!accounts.length && <p className="navempty">{L.noLoaded}</p>}
+                {accounts.map(({ id }) => scope(id))}
+              </div>
+            )}
+          </>
         )}
         {collects.length > 0 && (
           <button
@@ -668,10 +679,20 @@ function Sidebar({
             ))}
           </div>
         )}
+        {admin && (
+          <button
+            className="nav adminnav"
+            aria-current={view === "admin" ? "page" : undefined}
+            onClick={() => setView("admin")}
+          >
+            {L.sections.admin}
+          </button>
+        )}
       </nav>
     </aside>
   );
 }
+const langKey = (me) => "temu-lang:" + me.id + ":" + me.lang;
 function App() {
   const [view, setView] = useState("orders"); // 대시보드 도표는 발주 관리 안에 있다
   const [lang, setLang] = useState(
@@ -696,15 +717,44 @@ function App() {
   const [products, setProducts] = useState({});
   const pending = useRef(null);
   // 서버가 admin이라고 확인해 줄 때만 수집 관리 메뉴를 보여 준다(서버도 따로 막는다)
-  const [role, setRole] = useState("");
+  const [me, setMe] = useState({});
+  const role = me.role || "";
   const admin = role === "admin";
   useEffect(() => {
     fetch("/api/me", { headers: { "X-Temu": "1" } })
       .then((r) => (r.ok ? r.json() : {}))
-      .then((me) => setRole(me.role || "viewer"))
-      .catch(() => setRole("viewer"));
+      .then((data) => {
+        const next = { role: "viewer", ...data };
+        setMe(next);
+        // 사용자마다 관리자가 정한 언어로 시작한다. 직접 바꾼 적이 있으면 그 언어를 쓴다
+        if (next.lang)
+          setLang(localStorage.getItem(langKey(next)) || next.lang);
+        // 볼 수 있는 첫 화면부터 연다. 로컬 앱의 웹 관리자 센터 링크는 #admin
+        const seen = next.views || [];
+        if (next.role === "admin" && location.hash === "#admin")
+          setView("admin");
+        else if (CLOUD)
+          setView(
+            [...ITEMS, "collection"].find((v) => seen.includes(v)) || "none",
+          );
+      })
+      .catch(() => setMe({ role: "viewer" }));
   }, []);
-  const collects = !admin ? [] : CLOUD ? ["collection"] : COLLECT;
+  // 로컬 앱은 이 PC에서만 열리므로 조회는 모두 되고, 수집만 관리자에게 보인다
+  const views = CLOUD ? ITEMS.filter((v) => me.views?.includes(v)) : ITEMS;
+  const can = (feature) => !CLOUD || !!me.views?.includes(feature);
+  const collects = CLOUD
+    ? can("collection")
+      ? ["collection"]
+      : []
+    : admin
+      ? COLLECT
+      : [];
+  // 직접 고른 언어는 사용자별로 기억한다(관리자가 기본 언어를 바꾸면 다시 그 언어로 시작)
+  function chooseLang(next) {
+    setLang(next);
+    localStorage.setItem(me.lang ? langKey(me) : "temu-lang", next);
+  }
   useEffect(() => {
     function receive(e) {
       if (e.origin !== location.origin || e.source !== window) return;
@@ -1106,7 +1156,6 @@ function App() {
   useEffect(() => {
     document.title = L.title;
     document.documentElement.lang = ko ? "ko" : "zh-CN";
-    localStorage.setItem("temu-lang", lang);
   }, [lang]);
   async function upload(files) {
     if (busy || CLOUD || !admin) return; // 파일은 관리자가 로컬 앱에서만 올린다
@@ -1189,8 +1238,8 @@ function App() {
           : (r.p?.specs || []).join(", ");
         return [
           labels.s[r.s],
-          aliasOf(L, storeName(r.a) || "") || "",
-          labels.a[r.a],
+          can("accounts") ? aliasOf(L, storeName(r.a) || "") : "",
+          can("accounts") ? labels.a[r.a] : "",
           r.n,
           r.p?.order || "",
           m?.item?.title || r.p?.name || "",
@@ -1211,6 +1260,7 @@ function App() {
       setError(L.exportFailed + " (" + e.message + ")");
     }
   }
+  const noScope = !ITEMS.includes(view); // 수집·관리자 화면은 판매점과 상관없다
   const lastAll = accounts
     .map((a) => a.history?.at(-1)?.at || "")
     .sort()
@@ -1227,6 +1277,7 @@ function App() {
         : accounts.length
           ? L.all
           : "";
+  if (!role) return null; // 권한을 확인하기 전에는 메뉴를 그리지 않는다
   return (
     <div
       className="app"
@@ -1252,6 +1303,9 @@ function App() {
           view,
           setView,
           collects,
+          views,
+          can,
+          admin,
         }}
       />
       <main className="wrap">
@@ -1269,13 +1323,13 @@ function App() {
         <div className="topbar">
           <div className="pagehead">
             <h2>
-              {COLLECT.includes(view)
-                ? L.sections[view]
+              {noScope
+                ? L.sections[view] || L.title
                 : (active.length === 1 && aliasOf(L, scopeName)
                     ? aliasOf(L, scopeName) + " · "
                     : "") + (scopeName || L.sections[view])}
             </h2>
-            {!COLLECT.includes(view) && !!cur.length && (
+            {!noScope && views.includes("orders") && !!cur.length && (
               <p className="sub">
                 {cur.length === 1
                   ? cur[0].history?.length
@@ -1284,7 +1338,7 @@ function App() {
                         cur[0].history.length,
                       )
                     : cur[0].file
-                  : L.acctN(cur.length) +
+                  : (can("accounts") ? L.acctN(cur.length) : L.all) +
                     (lastAll ? " · " + L.lastAt(lastAll, 0) : "")}{" "}
                 {dates.length > 0 &&
                   " · " +
@@ -1298,11 +1352,11 @@ function App() {
               </p>
             )}
           </div>
-          <Controls {...{ lang, setLang, role }} />
+          <Controls {...{ lang, setLang: chooseLang, role }} />
         </div>
-        {!COLLECT.includes(view) && (
+        {!noScope && (
           <div className="vtabs" role="tablist" aria-label={scopeName}>
-            {ITEMS.map((key) => (
+            {views.map((key) => (
               <button
                 key={key}
                 role="tab"
@@ -1329,21 +1383,35 @@ function App() {
             {error}
           </p>
         )}
-        {view === "collection" ? (
+        {view === "admin" ? (
+          <Admin
+            {...{ L, lang }}
+            menus={ITEMS}
+            features={FEATURES}
+            cloud={CLOUD}
+            web={me.web && new URL("/#admin", me.web).href}
+          />
+        ) : view === "none" ? (
+          <section className="prodempty">
+            <p>{L.sections.noViews}</p>
+          </section>
+        ) : view === "collection" ? (
           <>
             {CLOUD ? (
-              <section className="drop">
-                <a className="pick" href={LOCAL_APP}>
-                  {ko
-                    ? "수집 앱 열기(관리자 PC)"
-                    : "打开采集应用（管理员电脑）"}
-                </a>
-                <span className="hint">
-                  {ko
-                    ? "수집은 관리자 PC에서 npm start로 실행한 앱에서 합니다. 수집한 뒤 npm run sync를 실행하면 이 화면에 반영됩니다."
-                    : "请在管理员电脑上用 npm start 启动的应用中采集，然后运行 npm run sync 更新此页面。"}
-                </span>
-              </section>
+              admin && (
+                <section className="drop">
+                  <a className="pick" href={LOCAL_APP}>
+                    {ko
+                      ? "수집 앱 열기(관리자 PC)"
+                      : "打开采集应用（管理员电脑）"}
+                  </a>
+                  <span className="hint">
+                    {ko
+                      ? "수집은 관리자 PC에서 npm start로 실행한 앱에서 합니다. 수집한 뒤 npm run sync를 실행하면 이 화면에 반영됩니다."
+                      : "请在管理员电脑上用 npm start 启动的应用中采集，然后运行 npm run sync 更新此页面。"}
+                  </span>
+                </section>
+              )
             ) : (
               <section className={"drop " + (over ? "over" : "")}>
                 {/* 수집 방식 3가지: 엑셀만 / + 목록 화면 SKC / + 包裹详情 SKU */}
@@ -1422,49 +1490,53 @@ function App() {
                 </span>
               </section>
             )}
-            <section className="acctlist">
-              <h3>{L.thA}</h3>
-              {!accounts.length && <p className="dim">{L.noLoaded}</p>}
-              {accounts.map((one) => (
-                <div className="acctedit" key={one.id}>
-                  <input
-                    className="aname"
-                    aria-label={L.acctName}
-                    maxLength={40}
-                    value={one.name}
-                    onChange={(e) =>
-                      setAccounts((prev) =>
-                        prev.map((a) =>
-                          a.id === one.id ? { ...a, name: e.target.value } : a,
-                        ),
-                      )
-                    }
-                  />
-                  <span className="file">
-                    {one.history?.length
-                      ? L.lastAt(
-                          one.history.at(-1).at.slice(0, 16),
-                          one.history.length,
+            {admin && (
+              <section className="acctlist">
+                <h3>{L.thA}</h3>
+                {!accounts.length && <p className="dim">{L.noLoaded}</p>}
+                {accounts.map((one) => (
+                  <div className="acctedit" key={one.id}>
+                    <input
+                      className="aname"
+                      aria-label={L.acctName}
+                      maxLength={40}
+                      value={one.name}
+                      onChange={(e) =>
+                        setAccounts((prev) =>
+                          prev.map((a) =>
+                            a.id === one.id
+                              ? { ...a, name: e.target.value }
+                              : a,
+                          ),
                         )
-                      : one.file}{" "}
-                    · {L.totalN(one.raw.length)}
-                    {one.linked != null &&
-                      " · " + L.linked(one.linked, one.raw.length)}
-                  </span>
-                  <button
-                    className="adel"
-                    onClick={() => {
-                      setAccounts((prev) =>
-                        prev.filter((a) => a.id !== one.id),
-                      );
-                      setActive("");
-                    }}
-                  >
-                    {L.acctDel}
-                  </button>
-                </div>
-              ))}
-            </section>
+                      }
+                    />
+                    <span className="file">
+                      {one.history?.length
+                        ? L.lastAt(
+                            one.history.at(-1).at.slice(0, 16),
+                            one.history.length,
+                          )
+                        : one.file}{" "}
+                      · {L.totalN(one.raw.length)}
+                      {one.linked != null &&
+                        " · " + L.linked(one.linked, one.raw.length)}
+                    </span>
+                    <button
+                      className="adel"
+                      onClick={() => {
+                        setAccounts((prev) =>
+                          prev.filter((a) => a.id !== one.id),
+                        );
+                        setActive("");
+                      }}
+                    >
+                      {L.acctDel}
+                    </button>
+                  </div>
+                ))}
+              </section>
+            )}
             <section className="acctlist">
               <h3>{L.hist.title}</h3>
               {!history.length ? (
@@ -1475,33 +1547,35 @@ function App() {
                     <thead>
                       <tr>
                         <th>{L.hist.at}</th>
-                        <th>{L.thA}</th>
+                        {can("accounts") && <th>{L.thA}</th>}
                         <th>{L.hist.rows}</th>
                         <th>{L.hist.added}</th>
                         <th>{L.hist.changed}</th>
                         <th>{L.hist.total}</th>
-                        <th>{L.hist.file}</th>
+                        {can("accounts") && <th>{L.hist.file}</th>}
                       </tr>
                     </thead>
                     <tbody>
                       {history.map((h) => (
                         <tr key={h.file}>
                           <td className="mono">{h.at}</td>
-                          <td>
-                            {aliasOf(L, labels.a[h.id]) && (
-                              <span className="alias">
-                                {aliasOf(L, labels.a[h.id])}
-                              </span>
-                            )}{" "}
-                            {labels.a[h.id]}
-                          </td>
+                          {can("accounts") && (
+                            <td>
+                              {aliasOf(L, labels.a[h.id]) && (
+                                <span className="alias">
+                                  {aliasOf(L, labels.a[h.id])}
+                                </span>
+                              )}{" "}
+                              {labels.a[h.id]}
+                            </td>
+                          )}
                           <td className="mono">{h.rows}</td>
                           <td className="mono">
                             {h.added ? "+" + h.added : "0"}
                           </td>
                           <td className="mono">{h.changed}</td>
                           <td className="mono">{h.total}</td>
-                          <td className="dim">{h.file}</td>
+                          {can("accounts") && <td className="dim">{h.file}</td>}
                         </tr>
                       ))}
                     </tbody>
@@ -1562,7 +1636,7 @@ function App() {
         ) : !accounts.length ? (
           <section className="coming-soon">
             <h2>{L.noLoaded}</h2>
-            {admin && (
+            {collects.length > 0 && (
               <p>
                 <button className="pick" onClick={() => setView("collection")}>
                   {L.sections.collection}
@@ -1592,6 +1666,7 @@ function App() {
               </div>
               <Filters
                 {...{ rows, matching, labels, sel, setSel, filter, L }}
+                byAccount={can("accounts")}
               />
               <input
                 id="q"
@@ -1604,14 +1679,16 @@ function App() {
               <button id="reset" onClick={reset}>
                 {L.reset}
               </button>
-              <button
-                className="pick secondary"
-                disabled={!chosen.length}
-                title={chosen.length ? undefined : L.exportHint}
-                onClick={exportChosen}
-              >
-                {L.exportBtn(chosen.length)}
-              </button>
+              {can("export") && (
+                <button
+                  className="pick secondary"
+                  disabled={!chosen.length}
+                  title={chosen.length ? undefined : L.exportHint}
+                  onClick={exportChosen}
+                >
+                  {L.exportBtn(chosen.length)}
+                </button>
+              )}
               <span id="count" aria-live="polite">
                 <b>{list.length}</b> / {rows.length}
                 {L.unit}
@@ -1629,7 +1706,7 @@ function App() {
               <Table
                 {...{ list, L, labels, sort, setSort, setQuery, index }}
                 {...{ checked, setChecked }}
-                multi={accounts.length > 1}
+                multi={can("accounts") && accounts.length > 1}
                 total={rows.length}
               />
             )}
@@ -1643,7 +1720,11 @@ function App() {
           <Products
             {...scopeProducts}
             labels={labels}
-            multi={new Set(scopeProducts.items.map((i) => i.a)).size > 1}
+            multi={
+              can("accounts") &&
+              new Set(scopeProducts.items.map((i) => i.a)).size > 1
+            }
+            showFiles={can("accounts")}
             L={L}
             lang={lang}
             target={storeName(target) ? labels.a[target] : ""}
@@ -1660,7 +1741,7 @@ function App() {
             {...{ L, lang, stock, products }}
             alias={(name) => aliasOf(L, name)}
             stores={scopeIds.map((id) => storeName(id)).filter(Boolean)}
-            multi={scopeIds.length > 1}
+            multi={can("accounts") && scopeIds.length > 1}
             onCollect={CLOUD || !admin ? null : () => setView("collectStock")}
           />
         ) : view === "sales" ? (
@@ -1669,7 +1750,7 @@ function App() {
             {...{ L, lang, sales, products, labels }}
             ids={scopeIds.filter((id) => storeName(id))}
             stores={scopeIds.map((id) => storeName(id)).filter(Boolean)}
-            multi={scopeIds.length > 1}
+            multi={can("accounts") && scopeIds.length > 1}
             onCollect={CLOUD || !admin ? null : () => setView("collectSales")}
           />
         ) : (

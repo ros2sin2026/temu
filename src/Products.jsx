@@ -53,6 +53,7 @@ export default function Products({
   onCollect,
   connected,
   readOnly,
+  showFiles,
   busy,
 }) {
   const P = L.prod;
@@ -194,7 +195,8 @@ export default function Products({
     <>
       <div className="prodmeta">
         <span>
-          {files.join(" · ")} · {P.summary(all.length, items.length)}
+          {showFiles && files.join(" · ") + " · "}
+          {P.summary(all.length, items.length)}
         </span>
         {pick}
       </div>

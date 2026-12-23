@@ -756,7 +756,12 @@ const server = createServer(async (req, res) => {
       )
         return reply(403, {});
       if (path === "/api/me" && req.method === "GET")
-        return reply(200, { role: isAdmin(req) ? "admin" : "viewer" });
+        return reply(
+          200,
+          isAdmin(req)
+            ? { role: "admin", web: process.env.CLOUD_URL || "" }
+            : { role: "viewer" },
+        );
       if (path === "/api/login" && req.method === "POST")
         return await login(req, res, reply);
       if (path === "/api/logout" && req.method === "POST") {

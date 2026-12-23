@@ -44,6 +44,22 @@ try {
     if (!res.ok) throw Error("로컬 자료 읽기 실패 · " + name);
     data[name] = await res.text();
   }
+  // 발주 권한이 없는 사용자에게는 발송서를 빼고 보낸다
+  // stores: 판매점 이름만 / history: 수집 관리를 볼 수 있으면 수집 내역까지
+  const { accounts = [] } = JSON.parse(data.latest) || {};
+  const without = (withHistory) =>
+    JSON.stringify({
+      accounts: accounts.map(({ name, file, history }) => ({
+        name,
+        file,
+        raw: [],
+        dup: 0,
+        ...(withHistory ? { history } : {}),
+      })),
+      conflicts: [],
+    });
+  data.stores = without(false);
+  data.history = without(true);
   // 빈 자료로 웹의 기존 자료를 덮어쓰지 않는다
   if (data.latest === "null") throw Error("올릴 발송서 수집본이 없습니다.");
   const login = await fetch(new URL("/api/login", target), {

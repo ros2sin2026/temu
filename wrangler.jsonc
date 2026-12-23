@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "temu-shipping",
+  "name": "temu",
   "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
   // 화면 파일도 로그인한 뒤에만 보이도록 모든 요청이 Worker를 먼저 거친다

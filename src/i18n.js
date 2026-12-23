@@ -1,6 +1,25 @@
 export const I18N = {
   ko: {
     title: "Temu 판매 관리",
+    // 웹 화면에서 수집할 때(확장 프로그램 → 관리자 Mac의 로컬 앱)
+    bridge: {
+      off: "연결 안 됨",
+      needed:
+        "수집용 Mac의 Chrome에서 확장 프로그램(1.11.0 이상)과 로컬 앱이 연결돼 있어야 합니다.",
+      title: "아직 이 화면에서 수집할 수 없습니다",
+      checking: "로컬 앱을 확인하는 중입니다.",
+      extension:
+        "수집용 Mac의 Chrome으로 접속했는지 확인하세요. chrome://extensions에서 Temu 발송서 수집을 새로고침해 1.11.0 이상이 되면 이 탭도 새로고침하세요.",
+      offline:
+        "이 컴퓨터에서 로컬 앱이 꺼져 있습니다. 프로젝트 폴더에서 npm start를 실행한 뒤 이 화면으로 돌아오세요.",
+      login:
+        "이 컴퓨터의 로컬 앱에도 admin으로 로그인해야 합니다. 로그인한 뒤 이 화면으로 돌아오세요.",
+      goLogin: "로컬 앱에 로그인",
+      syncFailed: (e) =>
+        "이 Mac에는 저장했지만 웹에 올리지 못했습니다. 터미널에서 npm run sync를 실행하세요. (" +
+        e +
+        ")",
+    },
     sections: {
       dashboard: "대시보드",
       orders: "발주 관리",
@@ -475,6 +494,23 @@ export const I18N = {
   },
   zh: {
     title: "Temu 销售管理",
+    bridge: {
+      off: "未连接",
+      needed:
+        "需要在采集用 Mac 的 Chrome 中连接扩展程序（1.11.0 以上）和本机应用。",
+      title: "暂时无法在此页面采集",
+      checking: "正在检查本机应用。",
+      extension:
+        "请确认使用的是采集用 Mac 的 Chrome。在 chrome://extensions 中刷新 Temu 扩展程序至 1.11.0 以上，然后刷新此页面。",
+      offline:
+        "本机应用未启动。请在项目文件夹中运行 npm start，然后返回此页面。",
+      login: "还需要在本机应用中以 admin 登录。登录后请返回此页面。",
+      goLogin: "登录本机应用",
+      syncFailed: (e) =>
+        "已保存到此 Mac，但未能上传到网页版。请在终端运行 npm run sync。(" +
+        e +
+        ")",
+    },
     sections: {
       dashboard: "仪表盘",
       orders: "发货单管理",

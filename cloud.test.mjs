@@ -105,6 +105,7 @@ test("웹: 만든 사용자는 허락한 메뉴만 보고, 올리거나 사용�
     id: "staff",
     views: ["sales"],
     lang: "zh",
+    langOnly: false,
   });
   assert.equal((await call("/api/sales", cookie)).status, 200);
   for (const name of ["products", "stock", "stores", "history"])
@@ -142,13 +143,13 @@ test("웹: 권한 변경, 사용 중지, 비밀번호 변경, 삭제가 로그�
   await api("PATCH", "/staff", { views: ["orders"], active: false });
   assert.equal((await call("/api/me", cookie)).status, 401);
   assert.equal((await login("staff", "staff-pass")).status, 401);
-  const on = { views: ["orders"], active: true, lang: "zh" };
+  const on = { views: ["orders"], active: true, lang: "zh", langOnly: true };
   await api("PATCH", "/staff", on);
   await api("PATCH", "/staff", { password: "changed-pass" });
   assert.equal((await call("/api/me", cookie)).status, 401);
   assert.equal((await login("staff", "staff-pass")).status, 401);
   ({ cookie } = await login("staff", "changed-pass"));
-  assert.equal((await call("/api/me", cookie)).status, 200);
+  assert.equal((await (await call("/api/me", cookie)).json()).langOnly, true);
   assert.deepEqual((await (await api("GET")).json()).users, [
     { id: "staff", ...on },
   ]);

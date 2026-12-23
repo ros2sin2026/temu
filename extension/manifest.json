@@ -1,17 +1,21 @@
 {
   "manifest_version": 3,
   "name": "Temu 발송서 수집",
-  "version": "1.10.0",
-  "description": "로컬 발송서 화면에서 이 Chrome 프로필의 Temu 최신 100건을 내려받습니다.",
+  "version": "1.11.0",
+  "description": "로컬 앱과 웹 화면에서 이 Chrome 프로필의 Temu 최신 100건을 내려받습니다.",
   "permissions": ["scripting"],
   "host_permissions": [
     "https://seller.kuajingmaihuo.com/*",
-    "https://agentseller.temu.com/*"
+    "https://agentseller.temu.com/*",
+    "http://127.0.0.1/*"
   ],
   "background": { "service_worker": "worker.js" },
   "content_scripts": [
     {
-      "matches": ["http://127.0.0.1/*"],
+      "matches": [
+        "http://127.0.0.1/*",
+        "https://temu.ros2sin2026.workers.dev/*"
+      ],
       "js": ["bridge.js"],
       "run_at": "document_start"
     }

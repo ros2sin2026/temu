@@ -17,13 +17,11 @@ import { normalize, statusKeys, cls, STATUS_ORDER } from "./model";
 import { Charts, counts } from "./Charts";
 import Products from "./Products.jsx";
 import Admin from "./Admin.jsx";
+import { CLOUD, LOCAL_APP, local, localState } from "./local";
 import { buildIndex, matchDetail } from "./match";
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./style.css";
 
-// 웹(Cloudflare)에서는 조회만 한다. 수집은 관리자 PC의 로컬 앱(127.0.0.1)에서만 된다.
-const CLOUD = location.hostname !== "127.0.0.1";
-const LOCAL_APP = "http://127.0.0.1:4318/";
 const storeOrder = ["zhoucun", "zibo", "fuyuan"];
 const storeName = (id) => (id.startsWith("store:") ? id.slice(6) : null);
 // 사용자가 부르는 계정 번호(예: ZhouCun → 계정1)
@@ -520,16 +518,67 @@ async function logout() {
   }).catch(() => {});
   location.href = CLOUD ? "/login" : "/";
 }
-function Controls({ lang, setLang, role }) {
+// 배경은 밝게가 기본이고, 고른 값은 이 브라우저에 남는다
+const savedTheme = () =>
+  localStorage.getItem("temu-theme") === "dark" ? "dark" : "light";
+document.documentElement.dataset.theme = savedTheme();
+function ThemeSwitch({ lang }) {
+  const [theme, setTheme] = useState(savedTheme);
+  const dark = theme === "dark";
+  const label = lang === "ko" ? "어두운 배경" : "深色背景";
+  return (
+    <button
+      className="themeswitch"
+      role="switch"
+      aria-checked={dark}
+      aria-label={label}
+      title={label}
+      onClick={() => {
+        const next = dark ? "light" : "dark";
+        localStorage.setItem("temu-theme", next);
+        document.documentElement.dataset.theme = next;
+        setTheme(next);
+      }}
+    >
+      <i>
+        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+          {dark ? (
+            <path
+              d="M13 10A5.6 5.6 0 0 1 6 3a5.6 5.6 0 1 0 7 7Z"
+              fill="currentColor"
+            />
+          ) : (
+            <>
+              <circle cx="8" cy="8" r="3" fill="currentColor" />
+              <path
+                d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3"
+                stroke="currentColor"
+                strokeWidth="1.5"
+              />
+            </>
+          )}
+        </svg>
+      </i>
+    </button>
+  );
+}
+function Controls({ lang, setLang, role, fixed }) {
   return (
     <div className="controls">
-      <div className="lang">
-        {["ko", "zh"].map((l) => (
-          <button key={l} aria-pressed={l === lang} onClick={() => setLang(l)}>
-            {l === "ko" ? "한국어" : "中文"}
-          </button>
-        ))}
-      </div>
+      <ThemeSwitch lang={lang} />
+      {!fixed && (
+        <div className="lang">
+          {["ko", "zh"].map((l) => (
+            <button
+              key={l}
+              aria-pressed={l === lang}
+              onClick={() => setLang(l)}
+            >
+              {l === "ko" ? "한국어" : "中文"}
+            </button>
+          ))}
+        </div>
+      )}
       {role === "admin" || (CLOUD && role) ? (
         <button className="account" onClick={logout}>
           {lang === "ko" ? "로그아웃" : "退出登录"}
@@ -634,7 +683,7 @@ function Sidebar({
     );
   }
   return (
-    <aside className="side">
+    <aside className="side" id="side">
       <h1>{L.title}</h1>
       <nav aria-label={L.title}>
         {views.length > 0 && scope("")}
@@ -712,7 +761,12 @@ function App() {
     [error, setError] = useState(""),
     [over, setOver] = useState(false);
   const input = useRef();
-  const [connected, setConnected] = useState(false);
+  const [sideOpen, setSideOpen] = useState(
+    () => localStorage.getItem("temu-side") !== "closed",
+  );
+  const [extension, setExtension] = useState(false); // 확장 프로그램이 답했는지
+  const [bridge, setBridge] = useState(""); // 웹에서 본 로컬 앱 상태(localState)
+  const connected = extension && (!CLOUD || bridge === "ready");
   const [mode, setMode] = useState("download"); // 마지막으로 누른 수집 방식
   const [products, setProducts] = useState({});
   const pending = useRef(null);
@@ -728,7 +782,10 @@ function App() {
         setMe(next);
         // 사용자마다 관리자가 정한 언어로 시작한다. 직접 바꾼 적이 있으면 그 언어를 쓴다
         if (next.lang)
-          setLang(localStorage.getItem(langKey(next)) || next.lang);
+          setLang(
+            (!next.langOnly && localStorage.getItem(langKey(next))) ||
+              next.lang,
+          );
         // 볼 수 있는 첫 화면부터 연다. 로컬 앱의 웹 관리자 센터 링크는 #admin
         const seen = next.views || [];
         if (next.role === "admin" && location.hash === "#admin")
@@ -740,15 +797,14 @@ function App() {
       })
       .catch(() => setMe({ role: "viewer" }));
   }, []);
-  // 로컬 앱은 이 PC에서만 열리므로 조회는 모두 되고, 수집만 관리자에게 보인다
+  // 로컬 앱은 이 PC에서만 열리므로 조회는 모두 된다
   const views = CLOUD ? ITEMS.filter((v) => me.views?.includes(v)) : ITEMS;
   const can = (feature) => !CLOUD || !!me.views?.includes(feature);
-  const collects = CLOUD
-    ? can("collection")
+  // 수집은 관리자만. 권한을 받은 사용자는 웹에서 수집 내역만 본다
+  const collects = admin
+    ? COLLECT
+    : CLOUD && can("collection")
       ? ["collection"]
-      : []
-    : admin
-      ? COLLECT
       : [];
   // 직접 고른 언어는 사용자별로 기억한다(관리자가 기본 언어를 바꾸면 다시 그 언어로 시작)
   function chooseLang(next) {
@@ -758,7 +814,10 @@ function App() {
   useEffect(() => {
     function receive(e) {
       if (e.origin !== location.origin || e.source !== window) return;
-      if (e.data === "temu:stores-ready") setConnected(true);
+      if (e.data === "temu:stores-ready") {
+        setExtension(true);
+        if (CLOUD) localState().then(setBridge);
+      }
       if (e.data === "temu:ready")
         setError(
           "chrome://extensions → Temu 발송서 수집 → 새로고침 후 앱도 새로고침하세요.",
@@ -766,8 +825,14 @@ function App() {
       if (e.data === "temu:failed") pending.current?.abort();
     }
     window.addEventListener("message", receive);
-    window.postMessage("temu:ping", location.origin);
-    return () => window.removeEventListener("message", receive);
+    const ping = () => window.postMessage("temu:ping", location.origin);
+    ping();
+    // 로컬 앱을 켜거나 로그인하고 돌아오면 다시 확인한다
+    window.addEventListener("focus", ping);
+    return () => {
+      window.removeEventListener("message", receive);
+      window.removeEventListener("focus", ping);
+    };
   }, []);
   const accounts = useMemo(
     () => [...loadedAccounts].sort((a, b) => accountRank(a) - accountRank(b)),
@@ -857,9 +922,24 @@ function App() {
   }
   // 수집이 끝나면 서버에서 합친 자료와 수집 내역을 다시 받는다
   async function refresh() {
-    const res = await fetch("/api/latest", { headers: { "X-Temu": "1" } });
+    const res = await local("/api/latest", { headers: { "X-Temu": "1" } });
     const data = res.ok ? await res.json() : null;
     if (data?.accounts) mergeStores(data.accounts);
+  }
+  // 웹에서 수집했으면 로컬 앱에 저장된 결과를 웹에도 올린다
+  async function publish() {
+    if (!CLOUD || !connected) return;
+    try {
+      const res = await local("/api/sync", {
+        method: "POST",
+        headers: { "X-Temu": "1" },
+      });
+      if (!res.ok) throw Error((await res.json()).error);
+    } catch (e) {
+      setError((prev) =>
+        [prev, L.bridge.syncFailed(e.message)].filter(Boolean).join("\n"),
+      );
+    }
   }
   async function batch(mode) {
     let step = ko ? "판매점 5개 확인 중" : "正在检查 5 家店铺";
@@ -915,7 +995,11 @@ function App() {
     setMsg("");
     try {
       const collecting = action === "collect";
-      if (collecting && connected) return await batch(mode);
+      if (collecting && connected) {
+        await batch(mode);
+        return await publish();
+      }
+      if (collecting && CLOUD) return;
       pending.current = new AbortController();
       const res = await fetch("/api/" + (collecting ? "chrome" : "latest"), {
         signal: pending.current.signal,
@@ -1002,8 +1086,8 @@ function App() {
   }, []);
   // 매출(마케팅 데이터) 수집
   const [sales, setSales] = useState({});
-  const loadSales = () =>
-    fetch("/api/sales", { headers: { "X-Temu": "1" } })
+  const loadSales = (get = fetch) =>
+    get("/api/sales", { headers: { "X-Temu": "1" } })
       .then((r) => (r.ok ? r.json() : {}))
       .then(setSales)
       .catch(() => {});
@@ -1012,8 +1096,8 @@ function App() {
   }, []);
   // 재고(sku-sale-out 화면 읽기)
   const [stock, setStock] = useState({});
-  const loadStock = () =>
-    fetch("/api/stock", { headers: { "X-Temu": "1" } })
+  const loadStock = (get = fetch) =>
+    get("/api/stock", { headers: { "X-Temu": "1" } })
       .then((r) => (r.ok ? r.json() : {}))
       .then(setStock)
       .catch(() => {});
@@ -1036,7 +1120,7 @@ function App() {
           }, only);
         },
       );
-      await loadStock();
+      await loadStock(local);
       const ok = results.filter((r) => !r.error);
       setMsg(ok.length ? L.stockV.collected(ok) : "");
       setError(
@@ -1050,6 +1134,7 @@ function App() {
       setMsg("");
       setError((step ? step + " · " : "") + L.prod.collectFailed(e.message));
     } finally {
+      await publish();
       setBusy("");
     }
   }
@@ -1074,7 +1159,7 @@ function App() {
           );
         },
       );
-      await loadSales();
+      await loadSales(local);
       const ok = results.filter((r) => !r.error);
       const bad = results.filter((r) => r.error);
       setMsg(ok.length ? L.salesC.collected(ok) : "");
@@ -1089,6 +1174,7 @@ function App() {
       setMsg("");
       setError((step ? step + " · " : "") + L.prod.collectFailed(e.message));
     } finally {
+      await publish();
       setBusy("");
     }
   }
@@ -1109,7 +1195,7 @@ function App() {
           }, only);
         },
       );
-      const res = await fetch("/api/products", { headers: { "X-Temu": "1" } });
+      const res = await local("/api/products", { headers: { "X-Temu": "1" } });
       if (res.ok) setProducts(await res.json());
       const ok = results.filter((r) => !r.error);
       const bad = results.filter((r) => r.error);
@@ -1125,17 +1211,19 @@ function App() {
       setMsg("");
       setError((step ? step + " · " : "") + L.prod.collectFailed(e.message));
     } finally {
+      await publish();
       setBusy("");
     }
   }
   async function uploadProducts(file, id) {
     const name = storeName(id || "");
     if (!name) return setError(L.prod.pickAccount);
+    if (CLOUD && !connected) return setError(L.bridge.needed);
     setBusy("upload");
     setError("");
     setMsg("");
     try {
-      const res = await fetch("/api/products", {
+      const res = await local("/api/products", {
         method: "POST",
         headers: {
           "X-Temu": "1",
@@ -1150,6 +1238,7 @@ function App() {
     } catch {
       setError(L.prod.failed + " (" + file.name + ")");
     } finally {
+      await publish();
       setBusy("");
     }
   }
@@ -1158,7 +1247,7 @@ function App() {
     document.documentElement.lang = ko ? "ko" : "zh-CN";
   }, [lang]);
   async function upload(files) {
-    if (busy || CLOUD || !admin) return; // 파일은 관리자가 로컬 앱에서만 올린다
+    if (busy || !admin) return; // 파일은 관리자만 올린다
     setError("");
     setMsg("");
     setBusy("upload");
@@ -1280,7 +1369,7 @@ function App() {
   if (!role) return null; // 권한을 확인하기 전에는 메뉴를 그리지 않는다
   return (
     <div
-      className="app"
+      className={"app" + (sideOpen ? "" : " noside")}
       onDragOver={(e) => {
         e.preventDefault();
         setOver(true);
@@ -1321,6 +1410,46 @@ function App() {
           }}
         />
         <div className="topbar">
+          <button
+            className="sidetoggle"
+            aria-controls="side"
+            aria-expanded={sideOpen}
+            aria-label={
+              ko
+                ? sideOpen
+                  ? "메뉴 접기"
+                  : "메뉴 펼치기"
+                : sideOpen
+                  ? "收起菜单"
+                  : "展开菜单"
+            }
+            title={
+              ko
+                ? sideOpen
+                  ? "메뉴 접기"
+                  : "메뉴 펼치기"
+                : sideOpen
+                  ? "收起菜单"
+                  : "展开菜单"
+            }
+            onClick={() => {
+              localStorage.setItem("temu-side", sideOpen ? "closed" : "open");
+              setSideOpen(!sideOpen);
+            }}
+          >
+            <svg
+              viewBox="0 0 20 20"
+              width="18"
+              height="18"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+            >
+              <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
+              <path d="M7.5 3.5v13" />
+            </svg>
+          </button>
           <div className="pagehead">
             <h2>
               {noScope
@@ -1352,7 +1481,10 @@ function App() {
               </p>
             )}
           </div>
-          <Controls {...{ lang, setLang: chooseLang, role }} />
+          <Controls
+            {...{ lang, setLang: chooseLang, role }}
+            fixed={me.langOnly}
+          />
         </div>
         {!noScope && (
           <div className="vtabs" role="tablist" aria-label={scopeName}>
@@ -1383,6 +1515,30 @@ function App() {
             {error}
           </p>
         )}
+        {CLOUD && admin && COLLECT.includes(view) && !connected && (
+          <section className="prodempty">
+            <p>
+              <b>{L.bridge.title}</b>
+            </p>
+            <p>
+              {!extension
+                ? L.bridge.extension
+                : bridge
+                  ? L.bridge[bridge]
+                  : L.bridge.checking}
+            </p>
+            {extension && bridge === "login" && (
+              <a
+                className="pick"
+                href={LOCAL_APP + "login"}
+                target="_blank"
+                rel="noopener"
+              >
+                {L.bridge.goLogin}
+              </a>
+            )}
+          </section>
+        )}
         {view === "admin" ? (
           <Admin
             {...{ L, lang }}
@@ -1397,22 +1553,7 @@ function App() {
           </section>
         ) : view === "collection" ? (
           <>
-            {CLOUD ? (
-              admin && (
-                <section className="drop">
-                  <a className="pick" href={LOCAL_APP}>
-                    {ko
-                      ? "수집 앱 열기(관리자 PC)"
-                      : "打开采集应用（管理员电脑）"}
-                  </a>
-                  <span className="hint">
-                    {ko
-                      ? "수집은 관리자 PC에서 npm start로 실행한 앱에서 합니다. 수집한 뒤 npm run sync를 실행하면 이 화면에 반영됩니다."
-                      : "请在管理员电脑上用 npm start 启动的应用中采集，然后运行 npm run sync 更新此页面。"}
-                  </span>
-                </section>
-              )
-            ) : (
+            {admin && (
               <section className={"drop " + (over ? "over" : "")}>
                 {/* 수집 방식 3가지: 엑셀만 / + 목록 화면 SKC / + 包裹详情 SKU */}
                 {[
@@ -1426,7 +1567,9 @@ function App() {
                   <button
                     key={m}
                     className={"pick" + (m === "download" ? "" : " secondary")}
-                    disabled={!!busy || (m !== "download" && !connected)}
+                    disabled={
+                      !!busy || ((CLOUD || m !== "download") && !connected)
+                    }
                     title={
                       m !== "download" && !connected
                         ? L.collectNeedsExt
@@ -1452,13 +1595,15 @@ function App() {
                   {L.pick}
                 </button>
                 <span className="hint" role="status">
-                  {connected
-                    ? ko
-                      ? "현재 Chrome · 자동 수집"
-                      : "当前 Chrome · 自动采集"
-                    : ko
-                      ? "Mac Chrome · 수동 내보내기"
-                      : "本机 Chrome · 手动导出"}
+                  {CLOUD && !connected
+                    ? L.bridge.off
+                    : connected
+                      ? ko
+                        ? "현재 Chrome · 자동 수집"
+                        : "当前 Chrome · 自动采集"
+                      : ko
+                        ? "Mac Chrome · 수동 내보내기"
+                        : "本机 Chrome · 手动导出"}
                   {" · "}
                   {busy === "collect" ? (
                     connected ? (
@@ -1483,9 +1628,11 @@ function App() {
                       ? ko
                         ? "半托管 제외 3개 판매점에서 각각 최신 100건까지 수집합니다."
                         : "排除半托管，采集 3 家店铺各最多 100 条。"
-                      : ko
-                        ? "수집을 누르면 이 Mac의 Chrome(평소 로그인한 프로필)에서 판매자 센터가 열립니다. 자동 수집은 확장 프로그램을 연결하세요."
-                        : "点击采集会在本机 Chrome（常用登录的配置文件）中打开卖家中心。自动采集需连接扩展程序。")
+                      : CLOUD
+                        ? L.bridge.needed
+                        : ko
+                          ? "수집을 누르면 이 Mac의 Chrome(평소 로그인한 프로필)에서 판매자 센터가 열립니다. 자동 수집은 확장 프로그램을 연결하세요."
+                          : "点击采集会在本机 Chrome（常用登录的配置文件）中打开卖家中心。自动采集需连接扩展程序。")
                   )}
                 </span>
               </section>
@@ -1584,7 +1731,7 @@ function App() {
               )}
               <p className="dim histnote">{L.hist.note}</p>
             </section>
-            {!CLOUD && (
+            {admin && (
               <ul className="notes">
                 <li>{L.hint}</li>
                 <li>{L.note6}</li>
@@ -1733,7 +1880,8 @@ function App() {
               collectGoods(storeName(target) ? [storeName(target)] : [])
             }
             connected={connected}
-            readOnly={CLOUD || !admin}
+            readOnly={!admin}
+            canUpload={!CLOUD || connected}
             busy={busy}
           />
         ) : view === "inventory" ? (
@@ -1742,7 +1890,7 @@ function App() {
             alias={(name) => aliasOf(L, name)}
             stores={scopeIds.map((id) => storeName(id)).filter(Boolean)}
             multi={can("accounts") && scopeIds.length > 1}
-            onCollect={CLOUD || !admin ? null : () => setView("collectStock")}
+            onCollect={!admin ? null : () => setView("collectStock")}
           />
         ) : view === "sales" ? (
           <Sales
@@ -1751,7 +1899,7 @@ function App() {
             ids={scopeIds.filter((id) => storeName(id))}
             stores={scopeIds.map((id) => storeName(id)).filter(Boolean)}
             multi={can("accounts") && scopeIds.length > 1}
-            onCollect={CLOUD || !admin ? null : () => setView("collectSales")}
+            onCollect={!admin ? null : () => setView("collectSales")}
           />
         ) : (
           <section className="coming-soon">

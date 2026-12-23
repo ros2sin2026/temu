@@ -15,6 +15,7 @@ import { parseExcel } from "./src/workbook.js";
 import { parseProducts, isProductSheet } from "./src/productSheet.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { LOGIN_PAGE } from "./worker/login.js";
+import { upload } from "./upload.mjs";
 import { readSales, parseSales } from "./src/salesSheet.js";
 import { parseStock } from "./src/stockSheet.js";
 import { verifyStore } from "./src/verify.js";
@@ -748,12 +749,13 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify(data));
   };
   if (req.headers.host !== host + ":" + port) return reply(403, {});
+  // 이 앱의 화면, 또는 웹 화면의 요청을 전하는 Chrome 확장 프로그램(저장은 관리자 로그인이 따로 필요하다)
+  const trusted =
+    req.headers.origin === origin ||
+    /^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.origin || "");
   try {
     if (path.startsWith("/api/")) {
-      if (
-        req.headers["x-temu"] !== "1" ||
-        (req.headers.origin && req.headers.origin !== origin)
-      )
+      if (req.headers["x-temu"] !== "1" || (req.headers.origin && !trusted))
         return reply(403, {});
       if (path === "/api/me" && req.method === "GET")
         return reply(
@@ -772,13 +774,27 @@ const server = createServer(async (req, res) => {
       // 조회(GET) 말고는 모두 수집·저장이므로 관리자만 할 수 있다
       if (req.method !== "GET" && !isAdmin(req))
         return reply(401, { error: "login" });
+      // 웹에서 수집한 뒤 결과를 웹에 올린다
+      if (path === "/api/sync" && req.method === "POST" && trusted) {
+        try {
+          log("웹에 올리는 중");
+          const data = {
+            latest: await latest(),
+            products: await products(),
+            sales: await sales(),
+            stock: await stock(),
+          };
+          for (const k in data) data[k] = JSON.stringify(data[k]);
+          await upload(data, process.env, (line) => log("  " + line));
+          return reply(200, { ok: true });
+        } catch (e) {
+          log("  웹에 올리지 못함 ·", e.message);
+          return reply(422, { error: e.message });
+        }
+      }
       if (path === "/api/latest" && req.method === "GET")
         return reply(200, await latest());
-      if (
-        path === "/api/log" &&
-        req.method === "POST" &&
-        req.headers.origin === origin
-      ) {
+      if (path === "/api/log" && req.method === "POST" && trusted) {
         let text = "";
         for await (const chunk of req) {
           text += chunk;
@@ -787,11 +803,7 @@ const server = createServer(async (req, res) => {
         log(text.replace(/[\x00-\x1f]+/g, " ").slice(0, 300));
         return reply(200, {});
       }
-      if (
-        path === "/api/details" &&
-        req.method === "POST" &&
-        req.headers.origin === origin
-      ) {
+      if (path === "/api/details" && req.method === "POST" && trusted) {
         try {
           return reply(200, await saveDetails(req));
         } catch (e) {
@@ -800,11 +812,7 @@ const server = createServer(async (req, res) => {
       }
       if (path === "/api/products" && req.method === "GET")
         return reply(200, await products());
-      if (
-        path === "/api/products" &&
-        req.method === "POST" &&
-        req.headers.origin === origin
-      ) {
+      if (path === "/api/products" && req.method === "POST" && trusted) {
         let name;
         try {
           name = decodeURIComponent(req.headers["x-temu-store"] || "");
@@ -820,11 +828,7 @@ const server = createServer(async (req, res) => {
       }
       if (path === "/api/stock" && req.method === "GET")
         return reply(200, await stock());
-      if (
-        path === "/api/stock" &&
-        req.method === "POST" &&
-        req.headers.origin === origin
-      ) {
+      if (path === "/api/stock" && req.method === "POST" && trusted) {
         try {
           return reply(200, await saveStock(req));
         } catch (e) {
@@ -833,11 +837,7 @@ const server = createServer(async (req, res) => {
       }
       if (path === "/api/sales" && req.method === "GET")
         return reply(200, await sales());
-      if (
-        path === "/api/sales/watch" &&
-        req.method === "POST" &&
-        req.headers.origin === origin
-      ) {
+      if (path === "/api/sales/watch" && req.method === "POST" && trusted) {
         let name, period;
         try {
           name = decodeURIComponent(req.headers["x-temu-store"] || "");
@@ -859,11 +859,7 @@ const server = createServer(async (req, res) => {
           busy = false;
         }
       }
-      if (
-        path === "/api/products/watch" &&
-        req.method === "POST" &&
-        req.headers.origin === origin
-      ) {
+      if (path === "/api/products/watch" && req.method === "POST" && trusted) {
         let name;
         try {
           name = decodeURIComponent(req.headers["x-temu-store"] || "");
@@ -883,11 +879,7 @@ const server = createServer(async (req, res) => {
           busy = false;
         }
       }
-      if (
-        path === "/api/chrome" &&
-        req.method === "POST" &&
-        req.headers.origin === origin
-      ) {
+      if (path === "/api/chrome" && req.method === "POST" && trusted) {
         if (busy) return reply(409, {});
         busy = true;
         try {

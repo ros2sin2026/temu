@@ -53,6 +53,7 @@ export default function Products({
   onCollect,
   connected,
   readOnly,
+  canUpload,
   showFiles,
   busy,
 }) {
@@ -165,8 +166,10 @@ export default function Products({
       />
       <button
         className="pick secondary"
-        disabled={!target || !!busy}
-        title={target ? undefined : P.pickAccount}
+        disabled={!target || !!busy || !canUpload}
+        title={
+          !canUpload ? L.bridge.needed : target ? undefined : P.pickAccount
+        }
         onClick={() => input.current.click()}
       >
         {P.upload}

@@ -91,6 +91,7 @@ export async function sessionUser(env, id, stamp) {
     id,
     views: cleanViews(user.views),
     lang: cleanLang(user.lang),
+    langOnly: user.langOnly === true, // 정해 준 언어로만 보기
   };
 }
 
@@ -126,6 +127,7 @@ export async function usersApi(request, env, path, json) {
       views: cleanViews(body.views),
       active: true,
       lang: cleanLang(body.lang),
+      langOnly: body.langOnly === true,
     };
     await savePassword(env, id, body.password);
     await saveUser(env, id, user);
@@ -153,6 +155,7 @@ export async function usersApi(request, env, path, json) {
     views: cleanViews(body.views),
     active: body.active,
     lang: cleanLang(body.lang),
+    langOnly: body.langOnly === true,
   };
   await saveUser(env, id, user);
   return json(200, { id, ...user });

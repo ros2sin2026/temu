@@ -10,6 +10,7 @@ const T = {
     views: "볼 수 있는 메뉴",
     features: "쓸 수 있는 기능",
     lang: "기본 언어",
+    langOnly: "이 언어만 사용",
     create: "만들기",
     list: "사용자",
     none: "아직 만든 사용자가 없습니다. 위에서 첫 사용자를 만드세요.",
@@ -29,7 +30,7 @@ const T = {
     notes: [
       "수집 관리를 켜면 웹에서 수집 내역을 볼 수 있습니다. 실제 수집은 관리자(admin)만 관리자 PC에서 합니다.",
       "계정 보기를 끄면 왼쪽 계정 목록과 계정별 구분이 숨겨지고 전체 합계로 보입니다.",
-      "기본 언어는 처음 로그인할 때 적용되며, 사용자가 오른쪽 위에서 바꿀 수 있습니다.",
+      "기본 언어는 처음 로그인할 때 적용되며, 사용자가 오른쪽 위에서 바꿀 수 있습니다. '이 언어만 사용'을 켜면 바꿀 수 없습니다.",
       "바꾼 권한과 사용 중지, 삭제는 1분 안에 적용됩니다.",
       "상품 관리를 끄면 다른 메뉴에서도 상품 기본정보(옵션, 신고가 등)가 보이지 않습니다.",
     ],
@@ -55,6 +56,7 @@ const T = {
     views: "可查看的菜单",
     features: "可使用的功能",
     lang: "默认语言",
+    langOnly: "仅使用此语言",
     create: "创建",
     list: "用户",
     none: "还没有用户，请在上方创建。",
@@ -74,7 +76,7 @@ const T = {
     notes: [
       "开启采集管理后可在网页版查看采集记录；实际采集仅由管理员（admin）在管理员电脑上进行。",
       "关闭查看店铺后，左侧店铺列表和按店铺区分的内容会隐藏，仅显示合计。",
-      "默认语言在首次登录时生效，用户可在右上角自行切换。",
+      "默认语言在首次登录时生效，用户可在右上角自行切换。勾选“仅使用此语言”后则不能切换。",
       "权限修改、停用和删除会在 1 分钟内生效。",
       "关闭商品管理后，其他菜单中也不会显示商品基础信息（规格、申报价等）。",
     ],
@@ -122,29 +124,43 @@ function Views({ L, all, value, onChange, label }) {
     </div>
   );
 }
-function Lang({ value, onChange, label }) {
+function Lang({ t, value, onChange, langOnly, setLangOnly, label }) {
   return (
-    <select
-      className="catsel"
-      aria-label={label}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-    >
-      <option value="ko">한국어</option>
-      <option value="zh">中文</option>
-    </select>
+    <div className="langset">
+      <select
+        className="catsel"
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="ko">한국어</option>
+        <option value="zh">中文</option>
+      </select>
+      <div className="viewchecks">
+        <label>
+          <input
+            type="checkbox"
+            checked={langOnly}
+            onChange={(e) => setLangOnly(e.target.checked)}
+          />
+          {t.langOnly}
+        </label>
+      </div>
+    </div>
   );
 }
 function User({ user, t, L, menus, features, run, onChange, onDelete }) {
   const [views, setViews] = useState(user.views);
   const [active, setActive] = useState(user.active);
   const [lang, setLang] = useState(user.lang || "ko");
+  const [langOnly, setLangOnly] = useState(!!user.langOnly);
   const all = [...menus, ...features];
   const [mode, setMode] = useState(""); // "pw" 비밀번호 변경 · "del" 삭제 확인
   const [pw, setPw] = useState("");
   const dirty =
     active !== user.active ||
     lang !== (user.lang || "ko") ||
+    langOnly !== !!user.langOnly ||
     all.some((v) => views.includes(v) !== user.views.includes(v));
   const path = "/" + user.id;
   return (
@@ -166,7 +182,12 @@ function User({ user, t, L, menus, features, run, onChange, onDelete }) {
           </div>
         ))}
       </div>
-      <Lang value={lang} onChange={setLang} label={user.id + " " + t.lang} />
+      <Lang
+        {...{ t, langOnly, setLangOnly }}
+        value={lang}
+        onChange={setLang}
+        label={user.id + " " + t.lang}
+      />
       <select
         className="catsel"
         aria-label={user.id + " " + t.status}
@@ -182,7 +203,9 @@ function User({ user, t, L, menus, features, run, onChange, onDelete }) {
           disabled={!dirty}
           onClick={() =>
             run(async () => {
-              onChange(await api("PATCH", path, { views, active, lang }));
+              onChange(
+                await api("PATCH", path, { views, active, lang, langOnly }),
+              );
               return t.saved(user.id);
             })
           }
@@ -258,7 +281,13 @@ function User({ user, t, L, menus, features, run, onChange, onDelete }) {
 export default function Admin({ L, lang, menus, features, cloud, web }) {
   const t = T[lang];
   const all = [...menus, ...features];
-  const blank = { id: "", password: "", views: menus, lang: "ko" };
+  const blank = {
+    id: "",
+    password: "",
+    views: menus,
+    lang: "ko",
+    langOnly: false,
+  };
   const [users, setUsers] = useState(null);
   const [form, setForm] = useState(blank);
   const [busy, setBusy] = useState(false);
@@ -345,13 +374,17 @@ export default function Admin({ L, lang, menus, features, cloud, web }) {
               onChange={(e) => setForm({ ...form, password: e.target.value })}
             />
           </label>
-          <label>
-            {t.lang}
+          <div className="viewfield">
+            <span>{t.lang}</span>
             <Lang
+              t={t}
+              label={t.lang}
               value={form.lang}
               onChange={(lang) => setForm({ ...form, lang })}
+              langOnly={form.langOnly}
+              setLangOnly={(langOnly) => setForm({ ...form, langOnly })}
             />
-          </label>
+          </div>
           <span className="rowbreak" />
           {[
             [menus, t.views],

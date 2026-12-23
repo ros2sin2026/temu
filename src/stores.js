@@ -1,7 +1,8 @@
 import { eachDay } from "./salesDays";
+import { local, send } from "./local";
 // 서버 터미널에 진행 상황을 한 줄 남긴다(실패해도 수집은 계속)
 export function note(text) {
-  fetch("/api/log", {
+  local("/api/log", {
     method: "POST",
     headers: { "X-Temu": "1", "Content-Type": "text/plain" },
     body: text,
@@ -15,29 +16,6 @@ export const MODE = {
   skuOnly: "SKC·SKU 매칭만",
   pkgOnly: "SKU 매칭만",
 };
-function send(command, wait = 140000) {
-  const id = crypto.randomUUID();
-  return new Promise((resolve, reject) => {
-    const finish = (response) => {
-      clearTimeout(timer);
-      window.removeEventListener("message", receive);
-      if (response?.data) resolve(response.data);
-      else reject(Error(response?.error || "extension"));
-    };
-    function receive(e) {
-      if (
-        e.source === window &&
-        e.origin === location.origin &&
-        e.data?.type === "temu:result" &&
-        e.data.id === id
-      )
-        finish(e.data.response);
-    }
-    const timer = setTimeout(() => finish(), wait);
-    window.addEventListener("message", receive);
-    window.postMessage({ type: "temu:stores", id, command }, location.origin);
-  });
-}
 // known(name): 이미 包裹详情을 읽어 둔 FH 번호 목록(다시 열지 않음)
 // mode: "download" 엑셀만 · "skc" 엑셀 + 목록 화면 상품·SKC · "sku" 여기에 包裹详情 SKU까지
 export async function collectStores(
@@ -86,7 +64,7 @@ export async function collectStores(
           "  包裹详情에서 SKU를 새로 읽은 발송서 " + details.rows.length + "건",
         );
       }
-      const r = await fetch("/api/details", {
+      const r = await local("/api/details", {
         method: "POST",
         headers: { "X-Temu": "1", "Content-Type": "application/json" },
         body: JSON.stringify({ name, ...details }),
@@ -155,7 +133,7 @@ export async function collectStores(
     seen.add(info.first);
     const controller = new AbortController();
     try {
-      const res = await fetch("/api/chrome", {
+      const res = await local("/api/chrome", {
         method: "POST",
         headers: {
           "X-Temu": "1",
@@ -249,7 +227,7 @@ export async function collectProducts(progress, only = []) {
     if (!info.ready) throw Error("goodsButton");
     const controller = new AbortController();
     try {
-      const res = await fetch("/api/products/watch", {
+      const res = await local("/api/products/watch", {
         method: "POST",
         headers: {
           "X-Temu": "1",
@@ -423,7 +401,7 @@ export async function collectSales(
     }
     const controller = new AbortController();
     try {
-      const res = await fetch("/api/sales/watch", {
+      const res = await local("/api/sales/watch", {
         method: "POST",
         headers: {
           "X-Temu": "1",
@@ -459,7 +437,7 @@ export async function collectSales(
 // 재고: 내보내기가 없어 판매점마다 sku-sale-out 화면의 표를 읽어 저장한다.
 export async function collectStock(progress, only = []) {
   // 예전 서버면 화면을 몇 분 읽고 나서 실패하므로 먼저 확인한다
-  const probe = await fetch("/api/stock", { headers: { "X-Temu": "1" } });
+  const probe = await local("/api/stock", { headers: { "X-Temu": "1" } });
   if (probe.status === 404) throw Error("serverOld");
   note("재고 수집 시작 · 판매자 센터 탭 여는 중");
   const { names, tabId, current } = await send({ action: "open" });
@@ -491,7 +469,7 @@ export async function collectStock(progress, only = []) {
               (ag.top ? " · 헤더: " + ag.top.slice(0, 200) : ""),
       );
       if (ag.current && !ag.ok) throw Error("agentStore · " + ag.current);
-      const res = await fetch("/api/stock", {
+      const res = await local("/api/stock", {
         method: "POST",
         headers: { "X-Temu": "1", "Content-Type": "application/json" },
         body: JSON.stringify({

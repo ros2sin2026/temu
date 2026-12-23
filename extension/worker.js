@@ -1125,9 +1125,47 @@ async function run(command, sender) {
   if (info.current !== target) throw Error("wrongStore");
   return inject(prepareExport, action === "prepare");
 }
+// 웹 화면에서 수집할 때: 이 컴퓨터의 로컬 앱에 요청을 대신 보낸다.
+// 로컬 앱에 admin으로 로그인돼 있어야 저장되고, 정해 둔 주소로만 보낸다.
+const localApp = "http://127.0.0.1:4318";
+const webApp = "https://temu.ros2sin2026.workers.dev";
+const localPaths =
+  /^\/api\/(me|latest|log|chrome|details|sync|(products|sales)(\/watch)?|stock)$/;
+const calls = new Map(); // 답을 기다리는 요청
+async function callLocal(command) {
+  const { action, call, path, method, headers, body, file } = command;
+  if (action === "localAbort") {
+    calls.get(call)?.controller.abort();
+    calls.delete(call);
+    return { ok: true };
+  }
+  if (action === "localBody") {
+    const { res } = calls.get(call) || {};
+    if (!res) throw Error("local");
+    try {
+      return { text: await res.text() };
+    } finally {
+      calls.delete(call);
+    }
+  }
+  if (!localPaths.test(path)) throw Error("path");
+  const controller = new AbortController();
+  const res = await fetch(localApp + path, {
+    method: method || "GET",
+    headers,
+    body:
+      file == null ? body : Uint8Array.from(atob(file), (c) => c.charCodeAt(0)),
+    credentials: "include",
+    signal: controller.signal,
+  });
+  calls.set(call, { res, controller });
+  return { status: res.status };
+}
 chrome.runtime.onMessage.addListener((command, sender, reply) => {
-  if (!sender.tab || sender.origin !== "http://127.0.0.1:4318") return;
-  run(command, sender).then(
+  if (!sender.tab || ![localApp, webApp].includes(sender.origin)) return;
+  const toLocal = /^local/.test(command?.action);
+  if (toLocal && sender.origin !== webApp) return;
+  (toLocal ? callLocal(command) : run(command, sender)).then(
     (data) => reply({ data }),
     (e) => reply({ error: e.message }),
   );

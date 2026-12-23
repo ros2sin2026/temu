@@ -1,4 +1,9 @@
-if (location.origin === "http://127.0.0.1:4318") {
+// 앱 화면(로컬 앱, 배포한 웹)과 확장 프로그램 사이에서 명령과 답을 전한다
+if (
+  ["http://127.0.0.1:4318", "https://temu.ros2sin2026.workers.dev"].includes(
+    location.origin,
+  )
+) {
   window.addEventListener("message", async (e) => {
     if (e.origin !== location.origin || e.source !== window) return;
     if (e.data === "temu:ping")

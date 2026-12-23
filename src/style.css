@@ -2112,3 +2112,85 @@ button.pair .name,
   background: var(--error);
   border-color: var(--error);
 }
+.langset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.userrow .langset {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* 사이드바 접기, 배경 전환 */
+.app.noside {
+  grid-template-columns: minmax(0, 1fr);
+}
+.app.noside .side {
+  display: none;
+}
+.sidetoggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--muted);
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+}
+.sidetoggle:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+.topbar .pagehead {
+  margin-right: auto;
+}
+.topbar {
+  gap: 14px;
+}
+.themeswitch {
+  flex: none;
+  width: 46px;
+  height: 26px;
+  padding: 2px;
+  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--hover);
+}
+.themeswitch i {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--accent-fg);
+  background: var(--accent);
+  transition: transform 0.12s;
+}
+.themeswitch[aria-checked="true"] i {
+  transform: translateX(20px);
+}
+@media (max-width: 820px) {
+  /* 사이드바를 접으면 남색 머리글이 없으므로 본문 위에 놓는다 */
+  .app.noside .topbar {
+    flex-wrap: wrap;
+  }
+  .app.noside .controls {
+    position: static;
+    margin-left: auto;
+  }
+  .app.noside .pagehead {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .app.noside .controls .account {
+    color: var(--accent-fg);
+    background: var(--accent);
+  }
+}

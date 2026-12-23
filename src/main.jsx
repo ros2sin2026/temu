@@ -1,0 +1,1614 @@
+import Filters from "./Filters";
+import {
+  collectStores,
+  collectProducts,
+  collectSales,
+  collectStock,
+  note,
+} from "./stores";
+import { Stock, StockCollect } from "./Stock";
+import { DateRange, OrderDays, inRange } from "./OrderDays";
+import { dailyFiles } from "./salesDays";
+import { Sales } from "./Sales";
+import React, { useState, useMemo, useRef, useEffect } from "react";
+import { createRoot } from "react-dom/client";
+import { I18N } from "./i18n";
+import { normalize, statusKeys, cls, STATUS_ORDER } from "./model";
+import { Charts, counts } from "./Charts";
+import Products from "./Products.jsx";
+import { buildIndex, matchDetail } from "./match";
+import "./style.css";
+
+const storeOrder = ["zhoucun", "zibo", "fuyuan"];
+const storeName = (id) => (id.startsWith("store:") ? id.slice(6) : null);
+// 사용자가 부르는 계정 번호(예: ZhouCun → 계정1)
+export function aliasOf(L, name) {
+  return L.alias[(name || "").trim().toLowerCase().split(/\s+/)[0]] || "";
+}
+function accountRank(account) {
+  const name = account.id.startsWith("store:")
+    ? account.id.slice(6)
+    : account.name;
+  const index = storeOrder.indexOf(name.trim().toLowerCase().split(/\s+/)[0]);
+  return index < 0 ? storeOrder.length : index;
+}
+
+// 발주 표의 상품 칸: 모든 계정이 같은 모양(출처 표시 · 상품명 한 줄 · 옵션 한 줄).
+// 잘린 이름은 누르면 전체가 펼쳐지고, 다시 누르면 접힌다.
+function Product({ p, m, L }) {
+  const [full, setFull] = useState(false);
+  if (!p) return <span className="dim">–</span>;
+  const item = m?.item;
+  // 상품 기본정보와 맞으면 그 제목·옵션, 아니면 판매자 화면에서 읽은 값
+  const title = item?.title || p.name || L.prodUnknown;
+  const spec = m
+    ? m.skus.map((s) => [s.s1, s.s2].filter(Boolean).join(" ")).join(", ")
+    : (p.specs || []).join(", ");
+  const level = m?.level || "PAGE";
+  return (
+    <button
+      type="button"
+      className={"oprod" + (full ? " full" : "")}
+      aria-expanded={full}
+      title={full ? "" : title}
+      onClick={() => setFull(!full)}
+    >
+      <span className="opname">
+        <span
+          className={"mlevel " + level}
+          title={level === "PAGE" ? L.prodPage : L.prodSheet}
+        >
+          {level === "PAGE" ? L.prodPageTag : level}
+        </span>
+        {title}
+      </span>
+      {spec && <span className="opspec dim">{spec}</span>}
+    </button>
+  );
+}
+// 발송서 한 건의 SKC·SKU ID (상품 기본정보와 맞춘 값 우선)
+const ids = (r, index) => {
+  const m = r.p ? matchDetail(r.p, index) : null;
+  return {
+    m,
+    skc: m?.item?.skc || r.p?.skc || "",
+    sku:
+      m?.level === "SKU"
+        ? m.skus.map((s) => s.sku).join(", ")
+        : (r.p?.skuIds || []).join(", "),
+  };
+};
+const rowKey = (r) => JSON.stringify([r.a, r.n]);
+function Table({
+  list,
+  L,
+  labels,
+  multi,
+  sort,
+  setSort,
+  setQuery,
+  total,
+  index = null,
+  checked,
+  setChecked,
+}) {
+  const all = list.length > 0 && list.every((r) => checked.has(rowKey(r)));
+  const some = list.some((r) => checked.has(rowKey(r)));
+  const check = (rows, on) =>
+    setChecked((prev) => {
+      const next = new Set(prev);
+      for (const r of rows) on ? next.add(rowKey(r)) : next.delete(rowKey(r));
+      return next;
+    });
+  const [key, dir] = sort;
+  const accountIds = Object.keys(labels.a);
+  const value = (r) =>
+    key === "s"
+      ? STATUS_ORDER.indexOf(r.s)
+      : key === "a"
+        ? accountIds.indexOf(r.a)
+        : key === "pd"
+          ? r.p?.name || ""
+          : key === "wb"
+            ? r.p?.order || ""
+            : key === "skc" || key === "sku"
+              ? ids(r, index)[key]
+              : key === "q"
+                ? (r.p?.qty ?? -1)
+                : (r[key] ?? "");
+  if (key)
+    list.sort(
+      (a, b) => dir * (value(a) < value(b) ? -1 : value(a) > value(b) ? 1 : 0),
+    );
+  return (
+    <div className="tablebox">
+      <table className="ordertable">
+        <thead>
+          <tr>
+            <th className="ck">
+              <input
+                type="checkbox"
+                aria-label={L.checkAll}
+                title={L.checkAll}
+                checked={all}
+                ref={(el) => el && (el.indeterminate = some && !all)}
+                onChange={(e) => check(list, e.target.checked)}
+              />
+            </th>
+            {[
+              "s",
+              ...(multi ? ["a"] : []),
+              "n",
+              "wb",
+              "pd",
+              "skc",
+              "sku",
+              "q",
+              "c",
+              "w",
+              "t",
+              "tr",
+            ].map((k) => (
+              <th key={k}>
+                <button
+                  data-dir={key === k ? dir : undefined}
+                  onClick={() =>
+                    setSort(k !== key ? [k, 1] : dir === 1 ? [k, -1] : [])
+                  }
+                >
+                  {L["th" + k[0].toUpperCase() + k.slice(1)]}
+                </button>
+              </th>
+            ))}
+            <th>{L.thCg}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((r) => {
+            const id = ids(r, index);
+            return (
+              <tr key={rowKey(r)}>
+                <td className="ck">
+                  <input
+                    type="checkbox"
+                    aria-label={r.n}
+                    checked={checked.has(rowKey(r))}
+                    onChange={(e) => check([r], e.target.checked)}
+                  />
+                </td>
+                <td>
+                  <span className={"pill " + cls(r.s)}>{labels.s[r.s]}</span>
+                </td>
+                {multi && <td>{labels.a[r.a]}</td>}
+                <td className="mono">{r.n}</td>
+                <td className="mono">{r.p?.order || "–"}</td>
+                <td className="pdcell">
+                  <Product p={r.p} m={id.m} L={L} />
+                </td>
+                <td className="mono">{id.skc || "–"}</td>
+                <td className="mono skucell">{id.sku || "–"}</td>
+                <td className="mono">{r.p?.qty ?? "–"}</td>
+                <td className="mono">{r.c.slice(5, 16)}</td>
+                <td>{r.w}</td>
+                <td>
+                  <span className={r.t === "NORMAL" ? "dim" : "tag"}>
+                    {labels.t[r.t]}
+                  </span>
+                </td>
+                <td>
+                  {r.tr ? (
+                    <>
+                      <button className="trk" onClick={() => setQuery(r.tr)}>
+                        {r.tr}
+                      </button>
+                      {r.sc > 1 && (
+                        <span className="share" title={L.share(r.sc)}>
+                          ×{r.sc}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="dim">{L.none}</span>
+                  )}
+                </td>
+                <td>{r.cg || "–"}</td>
+              </tr>
+            );
+          })}
+          {!list.length && (
+            <tr>
+              <td colSpan={14} className="empty">
+                {total ? L.noMatch : L.noFile}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+const ITEMS = ["orders", "inventory", "products", "sales"];
+// 수집 관리 아래 메뉴: 발주 수집(기존 수집 관리) · 상품 수집 · 매출 수집
+const COLLECT = ["collection", "collectGoods", "collectSales", "collectStock"];
+// 상품 수집: 3개 판매점 상품 기본정보를 下载查询结果로 받는 화면
+function GoodsCollect({
+  L,
+  products,
+  connected,
+  busy,
+  names,
+  onCollect,
+  onOpen,
+}) {
+  const P = L.prod;
+  // 고른 판매점만 수집한다(처음에는 모두 선택)
+  const [picked, setPicked] = useState(null);
+  const chosen = picked ?? names;
+  const flip = (name) =>
+    setPicked(
+      chosen.includes(name)
+        ? chosen.filter((n) => n !== name)
+        : [...chosen, name],
+    );
+  const off = !connected || !!busy;
+  return (
+    <>
+      <section className="drop">
+        <button
+          className="pick"
+          disabled={off || !chosen.length}
+          title={connected ? P.collectHint : P.collectNeedsExt}
+          onClick={() => onCollect(chosen)}
+        >
+          {busy === "goods"
+            ? P.collecting
+            : chosen.length === names.length
+              ? P.collectAll
+              : P.collectSome(chosen.length)}
+        </button>
+        <p className="dim">{connected ? P.collectHint : P.collectNeedsExt}</p>
+      </section>
+      <div className="tablebox">
+        <table className="histtable goodstable">
+          <thead>
+            <tr>
+              <th>
+                <input
+                  type="checkbox"
+                  aria-label={P.pickAll}
+                  checked={chosen.length === names.length}
+                  onChange={(e) => setPicked(e.target.checked ? names : [])}
+                />
+              </th>
+              <th>{L.thA}</th>
+              <th>{L.goodsAt}</th>
+              <th>SKC</th>
+              <th>SKU</th>
+              <th>{L.goodsFile}</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {names.map((name) => {
+              const info = products[name];
+              const at = info?.file.match(
+                /__(\d{4}-\d\d-\d\d)-(\d\d)(\d\d)(\d\d)/,
+              );
+              return (
+                <tr key={name}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={name}
+                      checked={chosen.includes(name)}
+                      onChange={() => flip(name)}
+                    />
+                  </td>
+                  <td>
+                    {aliasOf(L, name) && (
+                      <span className="alias">{aliasOf(L, name)}</span>
+                    )}{" "}
+                    <button className="linkbtn" onClick={() => onOpen(name)}>
+                      {name}
+                    </button>
+                  </td>
+                  <td className="mono">
+                    {at ? at[1] + " " + at[2] + ":" + at[3] : L.goodsNone}
+                  </td>
+                  <td className="mono">
+                    {info ? new Set(info.items.map((x) => x.skc)).size : "–"}
+                  </td>
+                  <td className="mono">{info ? info.items.length : "–"}</td>
+                  <td className="mono dim">{info?.file || "–"}</td>
+                  <td>
+                    <button
+                      className="pick secondary small"
+                      disabled={off}
+                      onClick={() => onCollect([name])}
+                    >
+                      {P.collectOne}
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <ul className="notes">
+        {L.goodsNotes.map((n) => (
+          <li key={n}>{n}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+// 매출 수집: 기간을 고르고 판매점별로 마케팅 데이터를 받는다
+const ymd = (d) =>
+  new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 10);
+function SalesCollect({ L, sales, connected, busy, names, onCollect }) {
+  const S = L.salesC;
+  const [picked, setPicked] = useState(null);
+  const chosen = picked ?? names;
+  const [preset, setPreset] = useState("7");
+  const today = ymd(new Date());
+  const ago = (n) => ymd(new Date(Date.now() - n * 86400000));
+  const [range, setRange] = useState({ start: ago(7), end: ago(1) });
+  const [daily, setDaily] = useState(false); // 하루씩 나눠 수집
+  const period = {
+    daily,
+    ...(preset === ""
+      ? { preset: "", ...range }
+      : { preset, start: ago(Number(preset)), end: ago(1) }),
+  };
+  const length =
+    (Date.parse(period.end) - Date.parse(period.start)) / 86400000 + 1;
+  const off = !connected || !!busy || !(length >= 1) || (daily && length > 31);
+  const flip = (name) =>
+    setPicked(
+      chosen.includes(name)
+        ? chosen.filter((n) => n !== name)
+        : [...chosen, name],
+    );
+  return (
+    <>
+      <section className="drop salesbar">
+        <div className="seg" role="group" aria-label={S.period}>
+          {["7", "30", ""].map((p) => (
+            <button
+              key={p}
+              aria-pressed={preset === p}
+              onClick={() => setPreset(p)}
+            >
+              {p ? S.lastN(p) : S.custom}
+            </button>
+          ))}
+        </div>
+        {preset === "" ? (
+          <span className="dates">
+            <input
+              type="date"
+              aria-label={S.from}
+              value={range.start}
+              max={today}
+              onChange={(e) => setRange({ ...range, start: e.target.value })}
+            />
+            ~
+            <input
+              type="date"
+              aria-label={S.to}
+              value={range.end}
+              max={today}
+              onChange={(e) => setRange({ ...range, end: e.target.value })}
+            />
+          </span>
+        ) : (
+          <span className="mono dim">
+            {period.start} ~ {period.end}
+          </span>
+        )}
+        <label className="dailybox" title={S.dailyHint}>
+          <input
+            type="checkbox"
+            checked={daily}
+            onChange={(e) => setDaily(e.target.checked)}
+          />
+          {S.daily}
+        </label>
+        <button
+          className="pick"
+          disabled={off || !chosen.length}
+          title={connected ? S.hint : L.prod.collectNeedsExt}
+          onClick={() => onCollect(chosen, period)}
+        >
+          {busy === "sales"
+            ? S.collecting
+            : chosen.length === names.length
+              ? S.collectAll
+              : S.collectSome(chosen.length)}
+        </button>
+        {daily && (
+          <p className="dim">
+            {length > 31 ? S.dailyMax : S.dailyInfo(length * chosen.length)}
+          </p>
+        )}
+      </section>
+      <div className="tablebox">
+        <table className="histtable goodstable">
+          <thead>
+            <tr>
+              <th>
+                <input
+                  type="checkbox"
+                  aria-label={L.prod.pickAll}
+                  checked={chosen.length === names.length}
+                  onChange={(e) => setPicked(e.target.checked ? names : [])}
+                />
+              </th>
+              <th>{L.thA}</th>
+              <th>{L.goodsAt}</th>
+              <th>{S.period}</th>
+              <th>{S.rows}</th>
+              <th>{S.times}</th>
+              <th>{S.dailyDays}</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {names.map((name) => {
+              const list = sales[name] || [];
+              const last = list.at(-1);
+              const at = last?.file.match(
+                /__(\d{4}-\d\d-\d\d)-(\d\d)(\d\d)(\d\d)/,
+              );
+              return (
+                <tr key={name}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={name}
+                      checked={chosen.includes(name)}
+                      onChange={() => flip(name)}
+                    />
+                  </td>
+                  <td>
+                    {aliasOf(L, name) && (
+                      <span className="alias">{aliasOf(L, name)}</span>
+                    )}{" "}
+                    {name}
+                  </td>
+                  <td className="mono">
+                    {at ? at[1] + " " + at[2] + ":" + at[3] : L.goodsNone}
+                  </td>
+                  <td className="mono">{last?.period || "–"}</td>
+                  <td className="mono">{last ? last.rows : "–"}</td>
+                  <td className="mono">{list.length || "–"}</td>
+                  <td className="mono">{dailyFiles(list).size || "–"}</td>
+                  <td>
+                    <button
+                      className="pick secondary small"
+                      disabled={off}
+                      onClick={() => onCollect([name], period)}
+                    >
+                      {L.prod.collectOne}
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <ul className="notes">
+        {S.notes.map((n) => (
+          <li key={n}>{n}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+function Sidebar({
+  accounts,
+  active,
+  setActive,
+  matching,
+  labels,
+  L,
+  view,
+  setView,
+  lang,
+  setLang,
+}) {
+  const rows = matching("a");
+  // 항목 메뉴는 화살표로만 여닫는다. 항목 전환은 본문 위쪽 탭에서도 할 수 있다.
+  const [expanded, setExpanded] = useState([]),
+    [listOpen, setListOpen] = useState(true),
+    [collectOpen, setCollectOpen] = useState(true);
+  const toggle = (id) =>
+    setExpanded((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  const only = (id) =>
+    id ? active.length === 1 && active[0] === id : active.length !== 1;
+  function scope(id) {
+    const group = rows.filter((r) => !id || r.a === id),
+      c = counts(group, "s"),
+      open = expanded.includes(id),
+      name = id ? labels.a[id] : L.sections.dashboard;
+    return (
+      <div className="acct" key={id}>
+        <div className="acchead">
+          <button
+            className="tab"
+            aria-pressed={id ? active.includes(id) : !active.length}
+            aria-current={
+              !id && view === "orders" && only("") ? "page" : undefined
+            }
+            onClick={() => {
+              setActive(id);
+              if (!id || COLLECT.includes(view)) setView("orders");
+            }}
+          >
+            <span className="row">
+              <span className="nm">
+                {id && aliasOf(L, name) && (
+                  <span className="alias">{aliasOf(L, name)}</span>
+                )}
+                <span className="nmt">{name}</span>
+              </span>
+              <span className="n">{group.length}</span>
+            </span>
+            <span className="mini">
+              {statusKeys(c).map((s) => (
+                <i key={s} className={cls(s)} style={{ flex: c[s] }} />
+              ))}
+            </span>
+          </button>
+          <button
+            className="tog"
+            aria-expanded={open}
+            aria-label={name + " · " + (open ? L.fold : L.unfold)}
+            title={open ? L.fold : L.unfold}
+            onClick={() => toggle(id)}
+          />
+        </div>
+        {open && (
+          <div className="items">
+            {ITEMS.map((key) => (
+              <button
+                key={key}
+                className="nav"
+                aria-current={view === key && only(id) ? "page" : undefined}
+                onClick={() => {
+                  setActive(id);
+                  setView(key);
+                }}
+              >
+                {L.sections[key]}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <aside className="side">
+      <h1>{L.title}</h1>
+      <nav aria-label={L.title}>
+        {scope("")}
+        <button
+          className="navhead"
+          aria-expanded={listOpen}
+          onClick={() => setListOpen(!listOpen)}
+        >
+          {L.thA}
+          <span className="n">{accounts.length}</span>
+        </button>
+        {listOpen && (
+          <div className="accts">
+            {!accounts.length && <p className="navempty">{L.noLoaded}</p>}
+            {accounts.map(({ id }) => scope(id))}
+          </div>
+        )}
+        <button
+          className="navhead sep"
+          aria-expanded={collectOpen}
+          onClick={() => setCollectOpen(!collectOpen)}
+        >
+          {L.sections.collectGroup}
+        </button>
+        {collectOpen && (
+          <div className="items collects">
+            {COLLECT.map((key) => (
+              <button
+                key={key}
+                className="nav"
+                aria-current={view === key ? "page" : undefined}
+                onClick={() => setView(key)}
+              >
+                {L.sections[key]}
+              </button>
+            ))}
+          </div>
+        )}
+      </nav>
+      <div className="lang">
+        {["ko", "zh"].map((l) => (
+          <button key={l} aria-pressed={l === lang} onClick={() => setLang(l)}>
+            {l === "ko" ? "한국어" : "中文"}
+          </button>
+        ))}
+      </div>
+    </aside>
+  );
+}
+function App() {
+  const [view, setView] = useState("orders"); // 대시보드 도표는 발주 관리 안에 있다
+  const [lang, setLang] = useState(
+    localStorage.getItem("temu-lang") === "zh" ? "zh" : "ko",
+  );
+  const L = I18N[lang],
+    ko = lang === "ko";
+  const [loadedAccounts, setAccounts] = useState([]),
+    [sel, setSel] = useState({}),
+    [query, setQuery] = useState(""),
+    [days, setDays] = useState({ from: "", to: "" }), // 발주 생성일 범위
+    [byDay, setByDay] = useState(false), // 발주 표를 날짜별 합계로
+    [checked, setChecked] = useState(() => new Set()), // 엑셀로 받을 발송서
+    [sort, setSort] = useState([]);
+  const [busy, setBusy] = useState("latest"),
+    [msg, setMsg] = useState(""),
+    [error, setError] = useState(""),
+    [over, setOver] = useState(false);
+  const input = useRef();
+  const [connected, setConnected] = useState(false);
+  const [mode, setMode] = useState("download"); // 마지막으로 누른 수집 방식
+  const [products, setProducts] = useState({});
+  const pending = useRef(null);
+  useEffect(() => {
+    function receive(e) {
+      if (e.origin !== location.origin || e.source !== window) return;
+      if (e.data === "temu:stores-ready") setConnected(true);
+      if (e.data === "temu:ready")
+        setError(
+          "chrome://extensions → Temu 발송서 수집 → 새로고침 후 앱도 새로고침하세요.",
+        );
+      if (e.data === "temu:failed") pending.current?.abort();
+    }
+    window.addEventListener("message", receive);
+    window.postMessage("temu:ping", location.origin);
+    return () => window.removeEventListener("message", receive);
+  }, []);
+  const accounts = useMemo(
+    () => [...loadedAccounts].sort((a, b) => accountRank(a) - accountRank(b)),
+    [loadedAccounts],
+  );
+  const model = useMemo(() => normalize(accounts, lang, L), [accounts, lang]),
+    { rows, labels } = model;
+  const active = sel.a || [];
+  const target =
+    active.length === 1
+      ? active[0]
+      : accounts.length === 1
+        ? accounts[0].id
+        : "";
+  const scopeIds = active.length ? active : accounts.map((a) => a.id);
+  // 상품 기본정보를 SKU·SKC·SPU ID로 찾는 색인(발주 표의 상품 매칭)
+  const index = useMemo(
+    () => buildIndex(Object.values(products).flatMap((p) => p.items)),
+    [products],
+  );
+  const scopeProducts = useMemo(() => {
+    const items = [],
+      files = [];
+    for (const id of scopeIds) {
+      const p = products[storeName(id) || ""];
+      if (!p) continue;
+      files.push(p.file);
+      for (const it of p.items) items.push({ ...it, a: id });
+    }
+    return { items, files };
+  }, [products, scopeIds.join("\n")]);
+  const setActive = (id) => setSel((prev) => ({ ...prev, a: id ? [id] : [] }));
+  function reset() {
+    setSel({});
+    setDays({ from: "", to: "" });
+    setQuery("");
+    setSort([]);
+  }
+  function add(data, id) {
+    setAccounts((prev) => {
+      const old = prev.find((a) => a.id === id || a.file === data.file);
+      const item = {
+        ...data,
+        id,
+        name:
+          old?.name ||
+          (id === "auto" ? "Temu" : data.file.replace(/\.[^.]+$/, "")),
+      };
+      return [...prev.filter((a) => a.id !== id && a.file !== data.file), item];
+    });
+    reset();
+    setActive(id === "auto" ? id : "");
+  }
+  function mergeStores(items) {
+    setAccounts((prev) => {
+      const next = prev.filter(
+        (a) =>
+          a.id !== "auto" &&
+          !items.some(
+            (item) => a.id === "store:" + item.name || a.file === item.file,
+          ),
+      );
+      // 새 수집본은 기존 발송서에 더한다. 같은 발송서 번호는 새 값으로 바꾼다.
+      return [
+        ...next,
+        ...items.map((item) => {
+          const id = "store:" + item.name,
+            old = prev.find((a) => a.id === id);
+          if (!old || old.file === item.file || item.history)
+            return { ...item, id };
+          const rows = new Map(old.raw.map((r) => [r[0], r]));
+          for (const r of item.raw) {
+            rows.delete(r[0]);
+            rows.set(r[0], r);
+          }
+          return {
+            ...item,
+            id,
+            raw: [...rows.values()],
+            files: (old.files || 1) + 1,
+          };
+        }),
+      ];
+    });
+    reset();
+    setActive("");
+  }
+  // 수집이 끝나면 서버에서 합친 자료와 수집 내역을 다시 받는다
+  async function refresh() {
+    const res = await fetch("/api/latest", { headers: { "X-Temu": "1" } });
+    const data = res.ok ? await res.json() : null;
+    if (data?.accounts) mergeStores(data.accounts);
+  }
+  async function batch(mode) {
+    let step = ko ? "판매점 5개 확인 중" : "正在检查 5 家店铺";
+    setMsg(step);
+    try {
+      const results = await navigator.locks.request(
+        "temu-collect",
+        { ifAvailable: true },
+        (lock) => {
+          if (!lock) throw Error("busy");
+          return collectStores(
+            (i, name) => {
+              step = i + "/3 · " + name;
+              setMsg(step);
+            },
+            (item) => mergeStores([item]),
+            (name) =>
+              Object.entries(
+                accounts.find((a) => a.id === "store:" + name)?.details || {},
+              )
+                .filter(([, d]) => d.pkg)
+                .map(([fh]) => fh),
+            mode,
+          );
+        },
+      );
+      await refresh().catch(() => {});
+      setMsg(
+        results.some((d) => d.pkgOnly)
+          ? L.pkgMatched(results)
+          : results.some((d) => d.matchOnly)
+            ? L.matchedOnly(results)
+            : L.collected(results),
+      );
+    } catch (e) {
+      note("수집 중단 · " + step + " · " + e.message);
+      setMsg("");
+      setError(
+        step +
+          " · " +
+          (ko
+            ? "수집 중단. 로그인과 계정 전환 메뉴를 확인하세요. 완료한 자료는 유지됩니다."
+            : "采集停止，请检查登录和切换店铺菜单。已保存成功的数据。") +
+          " (" +
+          e.message +
+          ")",
+      );
+    }
+  }
+  async function load(action, mode = "download") {
+    setBusy(action);
+    setError("");
+    setMsg("");
+    try {
+      const collecting = action === "collect";
+      if (collecting && connected) return await batch(mode);
+      pending.current = new AbortController();
+      const res = await fetch("/api/" + (collecting ? "chrome" : "latest"), {
+        signal: pending.current.signal,
+        method: action === "latest" ? "GET" : "POST",
+        // 수동 내보내기: 서버가 이 Mac의 Chrome으로 판매자 센터를 연다
+        headers: {
+          "X-Temu": "1",
+          ...(collecting ? { "X-Temu-Open": "1" } : {}),
+        },
+      });
+      if (res.status === 409)
+        return setError(
+          ko ? "다른 창에서 수집 중입니다." : "其他窗口正在采集。",
+        );
+      if (!res.ok) throw Error();
+
+      const data = await res.json();
+      if (action === "collect" && !data) throw Error();
+      if (data?.error) throw Error(data.error);
+      if (data?.conflicts?.length)
+        setError(
+          (ko
+            ? "확인 필요 · 여러 판매점에 같은 발송서가 있습니다: "
+            : "请确认 · 多个店铺含相同发货单：") +
+            data.conflicts
+              .slice(0, 3)
+              .map((c) => c.n + " (" + c.stores.join(" / ") + ")")
+              .join(", "),
+        );
+      if (data?.accounts) return mergeStores(data.accounts);
+      // 수동 내보내기라도 기존 수집본과 대조해 판매점을 알아냈으면 그 계정에 더한다
+      if (data?.unchanged) return setMsg(L.collected([data]));
+      if (data?.name) {
+        mergeStores([data]);
+        await refresh().catch(() => {});
+        return setMsg(
+          (ko ? "수집 완료 · 판매점 확인: " : "采集完成 · 店铺核对：") +
+            data.name +
+            (ko
+              ? " (기존 발송서 " + data.matched + "건 일치)"
+              : "（" + data.matched + " 单一致）"),
+        );
+      }
+      if (data) {
+        add(data, "auto");
+        if (action === "collect")
+          setMsg(
+            (ko ? "수집 완료 · " : "采集完成 · ") +
+              L.totalN(data.raw.length) +
+              " · " +
+              data.file,
+          );
+      }
+    } catch (e) {
+      if (e.message.startsWith("wrongStore"))
+        return setError(
+          (ko
+            ? "저장 안 함 · 다른 판매점의 파일로 보입니다. 판매자 센터의 当前登录 판매점을 확인하세요. "
+            : "未保存 · 文件似乎属于其他店铺，请检查卖家中心当前登录的店铺。") +
+            "(" +
+            e.message.slice(12) +
+            ")",
+        );
+      setError(
+        action === "latest"
+          ? ko
+            ? "저장된 자료를 열지 못했습니다."
+            : "无法读取已保存的数据。"
+          : ko
+            ? "수집 실패 · Mac Chrome이 설치돼 있는지, Temu 로그인, 100건 표시, Downloads 저장 경로를 확인하세요."
+            : "请检查本机 Chrome、登录状态、每页 100 条和下载路径。",
+      );
+    } finally {
+      pending.current = null;
+      setBusy("");
+    }
+  }
+  useEffect(() => {
+    load("latest");
+    fetch("/api/products", { headers: { "X-Temu": "1" } })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((data) => setProducts(data || {}))
+      .catch(() => {});
+  }, []);
+  // 매출(마케팅 데이터) 수집
+  const [sales, setSales] = useState({});
+  const loadSales = () =>
+    fetch("/api/sales", { headers: { "X-Temu": "1" } })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then(setSales)
+      .catch(() => {});
+  useEffect(() => {
+    loadSales();
+  }, []);
+  // 재고(sku-sale-out 화면 읽기)
+  const [stock, setStock] = useState({});
+  const loadStock = () =>
+    fetch("/api/stock", { headers: { "X-Temu": "1" } })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then(setStock)
+      .catch(() => {});
+  useEffect(() => {
+    loadStock();
+  }, []);
+  async function collectStockNow(only) {
+    let step = "";
+    setBusy("stock");
+    setError("");
+    try {
+      const results = await navigator.locks.request(
+        "temu-collect",
+        { ifAvailable: true },
+        (lock) => {
+          if (!lock) throw Error("busy");
+          return collectStock((i, name) => {
+            step = i + " · " + name;
+            setMsg(step + " · " + L.stockV.collecting);
+          }, only);
+        },
+      );
+      await loadStock();
+      const ok = results.filter((r) => !r.error);
+      setMsg(ok.length ? L.stockV.collected(ok) : "");
+      setError(
+        results
+          .filter((r) => r.error)
+          .map((r) => r.name + " · " + L.prod.collectFailed(r.error))
+          .join("\n"),
+      );
+    } catch (e) {
+      note("재고 수집 중단 · " + step + " · " + e.message);
+      setMsg("");
+      setError((step ? step + " · " : "") + L.prod.collectFailed(e.message));
+    } finally {
+      setBusy("");
+    }
+  }
+  async function collectSalesNow(only, period) {
+    let step = "";
+    setBusy("sales");
+    setError("");
+    try {
+      const results = await navigator.locks.request(
+        "temu-collect",
+        { ifAvailable: true },
+        (lock) => {
+          if (!lock) throw Error("busy");
+          return collectSales(
+            (i, name) => {
+              step = i + " · " + name;
+              setMsg(step + " · " + L.salesC.collecting);
+            },
+            only,
+            period,
+            (name) => [...dailyFiles(sales[name]).keys()],
+          );
+        },
+      );
+      await loadSales();
+      const ok = results.filter((r) => !r.error);
+      const bad = results.filter((r) => r.error);
+      setMsg(ok.length ? L.salesC.collected(ok) : "");
+      if (bad.length)
+        setError(
+          bad
+            .map((r) => r.name + " · " + L.prod.collectFailed(r.error))
+            .join("\n"),
+        );
+    } catch (e) {
+      note("매출 수집 중단 · " + step + " · " + e.message);
+      setMsg("");
+      setError((step ? step + " · " : "") + L.prod.collectFailed(e.message));
+    } finally {
+      setBusy("");
+    }
+  }
+  // 상품 정보 자동 수집(3개 판매점, 下载查询结果)
+  async function collectGoods(only = []) {
+    let step = "";
+    setBusy("goods");
+    setError("");
+    try {
+      const results = await navigator.locks.request(
+        "temu-collect",
+        { ifAvailable: true },
+        (lock) => {
+          if (!lock) throw Error("busy");
+          return collectProducts((i, name) => {
+            step = i + " · " + name;
+            setMsg(step + " · " + L.prod.collecting);
+          }, only);
+        },
+      );
+      const res = await fetch("/api/products", { headers: { "X-Temu": "1" } });
+      if (res.ok) setProducts(await res.json());
+      const ok = results.filter((r) => !r.error);
+      const bad = results.filter((r) => r.error);
+      setMsg(ok.length ? L.prod.collected(ok) : "");
+      if (bad.length)
+        setError(
+          bad
+            .map((r) => r.name + " · " + L.prod.collectFailed(r.error))
+            .join("\n"),
+        );
+    } catch (e) {
+      note("상품 정보 수집 중단 · " + step + " · " + e.message);
+      setMsg("");
+      setError((step ? step + " · " : "") + L.prod.collectFailed(e.message));
+    } finally {
+      setBusy("");
+    }
+  }
+  async function uploadProducts(file, id) {
+    const name = storeName(id || "");
+    if (!name) return setError(L.prod.pickAccount);
+    setBusy("upload");
+    setError("");
+    setMsg("");
+    try {
+      const res = await fetch("/api/products", {
+        method: "POST",
+        headers: {
+          "X-Temu": "1",
+          "X-Temu-Store": encodeURIComponent(name),
+        },
+        body: file,
+      });
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      setProducts((prev) => ({ ...prev, [name]: data }));
+      setMsg(L.prod.saved(data.file));
+    } catch {
+      setError(L.prod.failed + " (" + file.name + ")");
+    } finally {
+      setBusy("");
+    }
+  }
+  useEffect(() => {
+    document.title = L.title;
+    document.documentElement.lang = ko ? "ko" : "zh-CN";
+    localStorage.setItem("temu-lang", lang);
+  }, [lang]);
+  async function upload(files) {
+    if (busy) return;
+    setError("");
+    setMsg("");
+    setBusy("upload");
+    try {
+      const { parseExcel } = await import("./workbook");
+      const { isProductSheet } = await import("./productSheet");
+      for (const f of files)
+        try {
+          const bytes = await f.arrayBuffer();
+          if (isProductSheet(bytes)) {
+            setBusy("");
+            await uploadProducts(f, target);
+            setView("products");
+            continue;
+          }
+          add({ file: f.name, ...parseExcel(bytes, L) }, "file:" + f.name);
+        } catch (e) {
+          setError((prev) => prev + " " + f.name + " " + e.message);
+        }
+    } finally {
+      setBusy("");
+    }
+  }
+  const matching = (skip) =>
+    rows.filter(
+      (r) =>
+        inRange(r.d, days) &&
+        Object.entries(sel).every(
+          ([k, v]) => k === skip || !v.length || v.includes(r[k]),
+        ) &&
+        [
+          r.n,
+          r.tr,
+          r.w,
+          r.p?.order,
+          r.p?.name,
+          r.p?.skc,
+          r.p?.spu,
+          ...(r.p?.skuIds || []),
+          index.skc[r.p?.skc]?.[0]?.title,
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+    );
+  const filter = (k, v) => {
+    const values = sel[k] || [],
+      on = values.includes(v);
+    return {
+      "aria-pressed": on,
+      onClick: () =>
+        setSel({
+          ...sel,
+          [k]: on ? values.filter((x) => x !== v) : [...values, v],
+        }),
+    };
+  };
+  const cur = accounts.filter((a) => !active.length || active.includes(a.id)),
+    dates = rows
+      .filter((r) => !active.length || active.includes(r.a))
+      .map((r) => r.d)
+      .filter(Boolean)
+      .sort(),
+    dup = cur.reduce((n, a) => n + a.dup, 0);
+  const list = matching();
+  // 체크한 것 중 지금 표에 보이는 발송서만, 화면 순서대로 내보낸다
+  const chosen = list.filter((r) => checked.has(rowKey(r)));
+  async function exportChosen() {
+    setError("");
+    try {
+      const { downloadOrders } = await import("./exportOrders");
+      const E = L.exportCols;
+      const rows = chosen.map((r) => {
+        const { m, skc, sku } = ids(r, index);
+        const spec = m
+          ? m.skus.map((s) => [s.s1, s.s2].filter(Boolean).join(" ")).join(", ")
+          : (r.p?.specs || []).join(", ");
+        return [
+          labels.s[r.s],
+          aliasOf(L, storeName(r.a) || "") || "",
+          labels.a[r.a],
+          r.n,
+          r.p?.order || "",
+          m?.item?.title || r.p?.name || "",
+          spec,
+          skc,
+          sku,
+          r.p?.qty ?? "",
+          r.c,
+          r.w,
+          labels.t[r.t],
+          r.tr || "",
+          r.cg || "",
+        ];
+      });
+      const day = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+      downloadOrders(rows, E, L.exportName(day, rows.length));
+    } catch (e) {
+      setError(L.exportFailed + " (" + e.message + ")");
+    }
+  }
+  const lastAll = accounts
+    .map((a) => a.history?.at(-1)?.at || "")
+    .sort()
+    .at(-1)
+    ?.slice(0, 16);
+  const history = accounts
+    .flatMap((a) => (a.history || []).map((h) => ({ ...h, id: a.id })))
+    .sort((a, b) => (a.at < b.at ? 1 : -1));
+  const scopeName =
+    active.length === 1
+      ? labels.a[active[0]]
+      : accounts.length === 1
+        ? labels.a[accounts[0].id]
+        : accounts.length
+          ? L.all
+          : "";
+  return (
+    <div
+      className="app"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        upload([...e.dataTransfer.files]);
+      }}
+    >
+      <Sidebar
+        {...{
+          accounts,
+          active,
+          setActive,
+          matching,
+          labels,
+          L,
+          view,
+          setView,
+          lang,
+          setLang,
+        }}
+      />
+      <main className="wrap">
+        <input
+          hidden
+          ref={input}
+          type="file"
+          multiple
+          accept=".xlsx,.xls,.csv"
+          onChange={(e) => {
+            upload([...e.target.files]);
+            e.target.value = "";
+          }}
+        />
+        <div className="pagehead">
+          <h2>
+            {COLLECT.includes(view)
+              ? L.sections[view]
+              : (active.length === 1 && aliasOf(L, scopeName)
+                  ? aliasOf(L, scopeName) + " · "
+                  : "") + (scopeName || L.sections[view])}
+          </h2>
+          {!COLLECT.includes(view) && !!cur.length && (
+            <p className="sub">
+              {cur.length === 1
+                ? cur[0].history?.length
+                  ? L.lastAt(
+                      cur[0].history.at(-1).at.slice(0, 16),
+                      cur[0].history.length,
+                    )
+                  : cur[0].file
+                : L.acctN(cur.length) +
+                  (lastAll ? " · " + L.lastAt(lastAll, 0) : "")}{" "}
+              {dates.length > 0 &&
+                " · " + L.created + " " + dates[0] + " ~ " + dates.at(-1)}{" "}
+              · {L.totalN(cur.reduce((n, a) => n + a.raw.length, 0))}
+              {dup > 0 && " · " + L.dup(dup)}
+            </p>
+          )}
+        </div>
+        {!COLLECT.includes(view) && (
+          <div className="vtabs" role="tablist" aria-label={scopeName}>
+            {ITEMS.map((key) => (
+              <button
+                key={key}
+                role="tab"
+                className="vtab"
+                aria-selected={view === key}
+                onClick={() => setView(key)}
+              >
+                {L.sections[key]}
+              </button>
+            ))}
+          </div>
+        )}
+        {msg &&
+          (view === "products" ||
+            view === "collectGoods" ||
+            view === "collectSales" ||
+            view === "collectStock") && (
+            <p className="okmsg" role="status">
+              {msg}
+            </p>
+          )}
+        {error && (
+          <p id="msg" role="alert">
+            {error}
+          </p>
+        )}
+        {view === "collection" ? (
+          <>
+            <section className={"drop " + (over ? "over" : "")}>
+              {/* 수집 방식 3가지: 엑셀만 / + 목록 화면 SKC / + 包裹详情 SKU */}
+              {["download", "skc", "sku", "skcOnly", "skuOnly", "pkgOnly"].map(
+                (m) => (
+                  <button
+                    key={m}
+                    className={"pick" + (m === "download" ? "" : " secondary")}
+                    disabled={!!busy || (m !== "download" && !connected)}
+                    title={
+                      m !== "download" && !connected
+                        ? L.collectNeedsExt
+                        : L.collectHint[m]
+                    }
+                    onClick={() => {
+                      setMode(m);
+                      load("collect", m);
+                    }}
+                  >
+                    {busy === "collect" && mode === m
+                      ? ko
+                        ? "수집 중…"
+                        : "采集中…"
+                      : L.collectBtn[m]}
+                  </button>
+                ),
+              )}
+              <button
+                className="pick secondary"
+                disabled={!!busy}
+                onClick={() => input.current.click()}
+              >
+                {L.pick}
+              </button>
+              <span className="hint" role="status">
+                {connected
+                  ? ko
+                    ? "현재 Chrome · 자동 수집"
+                    : "当前 Chrome · 自动采集"
+                  : ko
+                    ? "Mac Chrome · 수동 내보내기"
+                    : "本机 Chrome · 手动导出"}
+                {" · "}
+                {busy === "collect" ? (
+                  connected ? (
+                    msg
+                  ) : (
+                    <>
+                      <a
+                        href="https://seller.kuajingmaihuo.com/main/order-manager/shipping-list"
+                        target="_blank"
+                        rel="noopener"
+                      >
+                        {ko ? "발송서 목록" : "发货单列表"}
+                      </a>
+                      {ko
+                        ? "에서 全部 → 导出列表数据 → 确认을 누르세요. 2분간 다운로드를 기다립니다."
+                        : "中点击 全部 → 导出列表数据 → 确认，等待下载 2 分钟。"}
+                    </>
+                  )
+                ) : (
+                  msg ||
+                  (connected
+                    ? ko
+                      ? "半托管 제외 3개 판매점에서 각각 최신 100건까지 수집합니다."
+                      : "排除半托管，采集 3 家店铺各最多 100 条。"
+                    : ko
+                      ? "수집을 누르면 이 Mac의 Chrome(평소 로그인한 프로필)에서 판매자 센터가 열립니다. 자동 수집은 확장 프로그램을 연결하세요."
+                      : "点击采集会在本机 Chrome（常用登录的配置文件）中打开卖家中心。自动采集需连接扩展程序。")
+                )}
+              </span>
+            </section>
+            <section className="acctlist">
+              <h3>{L.thA}</h3>
+              {!accounts.length && <p className="dim">{L.noLoaded}</p>}
+              {accounts.map((one) => (
+                <div className="acctedit" key={one.id}>
+                  <input
+                    className="aname"
+                    aria-label={L.acctName}
+                    maxLength={40}
+                    value={one.name}
+                    onChange={(e) =>
+                      setAccounts((prev) =>
+                        prev.map((a) =>
+                          a.id === one.id ? { ...a, name: e.target.value } : a,
+                        ),
+                      )
+                    }
+                  />
+                  <span className="file">
+                    {one.history?.length
+                      ? L.lastAt(
+                          one.history.at(-1).at.slice(0, 16),
+                          one.history.length,
+                        )
+                      : one.file}{" "}
+                    · {L.totalN(one.raw.length)}
+                    {one.linked != null &&
+                      " · " + L.linked(one.linked, one.raw.length)}
+                  </span>
+                  <button
+                    className="adel"
+                    onClick={() => {
+                      setAccounts((prev) =>
+                        prev.filter((a) => a.id !== one.id),
+                      );
+                      setActive("");
+                    }}
+                  >
+                    {L.acctDel}
+                  </button>
+                </div>
+              ))}
+            </section>
+            <section className="acctlist">
+              <h3>{L.hist.title}</h3>
+              {!history.length ? (
+                <p className="dim">{L.hist.none}</p>
+              ) : (
+                <div className="tablebox">
+                  <table className="histtable">
+                    <thead>
+                      <tr>
+                        <th>{L.hist.at}</th>
+                        <th>{L.thA}</th>
+                        <th>{L.hist.rows}</th>
+                        <th>{L.hist.added}</th>
+                        <th>{L.hist.changed}</th>
+                        <th>{L.hist.total}</th>
+                        <th>{L.hist.file}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {history.map((h) => (
+                        <tr key={h.file}>
+                          <td className="mono">{h.at}</td>
+                          <td>
+                            {aliasOf(L, labels.a[h.id]) && (
+                              <span className="alias">
+                                {aliasOf(L, labels.a[h.id])}
+                              </span>
+                            )}{" "}
+                            {labels.a[h.id]}
+                          </td>
+                          <td className="mono">{h.rows}</td>
+                          <td className="mono">
+                            {h.added ? "+" + h.added : "0"}
+                          </td>
+                          <td className="mono">{h.changed}</td>
+                          <td className="mono">{h.total}</td>
+                          <td className="dim">{h.file}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <p className="dim histnote">{L.hist.note}</p>
+            </section>
+            <ul className="notes">
+              <li>{L.hint}</li>
+              <li>{L.note6}</li>
+            </ul>
+          </>
+        ) : view === "collectGoods" ? (
+          <GoodsCollect
+            {...{ L, products, connected, busy, labels }}
+            names={[
+              ...new Set([
+                ...accounts.map((a) => storeName(a.id)).filter(Boolean),
+                ...Object.keys(products),
+              ]),
+            ]}
+            onCollect={(only) => collectGoods(only)}
+            onOpen={(name) => {
+              setActive("store:" + name);
+              setView("products");
+            }}
+          />
+        ) : view === "collectStock" ? (
+          <StockCollect
+            {...{ L, stock, connected, busy }}
+            alias={(name) => aliasOf(L, name)}
+            names={[
+              ...new Set([
+                ...accounts.map((a) => storeName(a.id)).filter(Boolean),
+                ...Object.keys(stock),
+              ]),
+            ]}
+            onCollect={collectStockNow}
+            onOpen={(name) => {
+              setActive("store:" + name);
+              setView("inventory");
+            }}
+          />
+        ) : view === "collectSales" ? (
+          <SalesCollect
+            {...{ L, sales, connected, busy }}
+            names={[
+              ...new Set([
+                ...accounts.map((a) => storeName(a.id)).filter(Boolean),
+                ...Object.keys(sales),
+              ]),
+            ]}
+            onCollect={collectSalesNow}
+          />
+        ) : !accounts.length ? (
+          <section className="coming-soon">
+            <h2>{L.noLoaded}</h2>
+            <p>
+              <button className="pick" onClick={() => setView("collection")}>
+                {L.sections.collection}
+              </button>
+            </p>
+          </section>
+        ) : view === "orders" ? (
+          <>
+            {/* 발주 데이터로 만든 도표(상태·날짜·도시·유형)를 표 위에 함께 둔다. 도표를 누르면 표가 걸러진다 */}
+            <DateRange D={L.days} value={days} onChange={setDays} />
+            <Charts
+              {...{ ...model, matching, filter, L, lang, sel }}
+              range={days}
+            />
+            <div className="tools">
+              <div className="seg" role="group" aria-label={L.days.view}>
+                {[false, true].map((v) => (
+                  <button
+                    key={String(v)}
+                    aria-pressed={byDay === v}
+                    onClick={() => setByDay(v)}
+                  >
+                    {v ? L.days.byDay : L.days.byOrder}
+                  </button>
+                ))}
+              </div>
+              <Filters
+                {...{ rows, matching, labels, sel, setSel, filter, L }}
+              />
+              <input
+                id="q"
+                type="search"
+                value={query}
+                placeholder={L.search}
+                aria-label={L.search}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <button id="reset" onClick={reset}>
+                {L.reset}
+              </button>
+              <button
+                className="pick secondary"
+                disabled={!chosen.length}
+                title={chosen.length ? undefined : L.exportHint}
+                onClick={exportChosen}
+              >
+                {L.exportBtn(chosen.length)}
+              </button>
+              <span id="count" aria-live="polite">
+                <b>{list.length}</b> / {rows.length}
+                {L.unit}
+              </span>
+            </div>
+            {byDay ? (
+              <OrderDays
+                {...{ list, L, labels }}
+                onPick={(d) => {
+                  setDays({ from: d, to: d });
+                  setByDay(false);
+                }}
+              />
+            ) : (
+              <Table
+                {...{ list, L, labels, sort, setSort, setQuery, index }}
+                {...{ checked, setChecked }}
+                multi={accounts.length > 1}
+                total={rows.length}
+              />
+            )}
+            <ul className="notes">
+              {[1, 2, 3, 4, 5, 7].map((n) => (
+                <li key={n}>{L["note" + n]}</li>
+              ))}
+            </ul>
+          </>
+        ) : view === "products" ? (
+          <Products
+            {...scopeProducts}
+            labels={labels}
+            multi={new Set(scopeProducts.items.map((i) => i.a)).size > 1}
+            L={L}
+            lang={lang}
+            target={storeName(target) ? labels.a[target] : ""}
+            onUpload={(f) => uploadProducts(f, target)}
+            onCollect={() =>
+              collectGoods(storeName(target) ? [storeName(target)] : [])
+            }
+            connected={connected}
+            busy={busy}
+          />
+        ) : view === "inventory" ? (
+          <Stock
+            {...{ L, lang, stock, products }}
+            alias={(name) => aliasOf(L, name)}
+            stores={scopeIds.map((id) => storeName(id)).filter(Boolean)}
+            multi={scopeIds.length > 1}
+            onCollect={() => setView("collectStock")}
+          />
+        ) : view === "sales" ? (
+          <Sales
+            alias={(id) => aliasOf(L, storeName(id) || "")}
+            {...{ L, lang, sales, products, labels }}
+            ids={scopeIds.filter((id) => storeName(id))}
+            stores={scopeIds.map((id) => storeName(id)).filter(Boolean)}
+            multi={scopeIds.length > 1}
+            onCollect={() => setView("collectSales")}
+          />
+        ) : (
+          <section className="coming-soon">
+            <h2>{L.sections[view]}</h2>
+            <p>{L.soon}</p>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+createRoot(document.getElementById("root")).render(<App />);

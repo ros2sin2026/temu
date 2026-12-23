@@ -1,0 +1,1135 @@
+const home = "https://seller.kuajingmaihuo.com/";
+const shipping = home + "main/order-manager/shipping-list";
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// 상품 목록(下载查询结果로 상품 기본정보 엑셀을 받는 곳)
+const agent = "https://agentseller.temu.com/";
+const goodsList = agent + "goods/list";
+// 매출(마케팅 데이터): 기간 선택 → 조회 → 500개씩 → 批量导出数据
+const salesPage = agent + "main/act/data-full";
+// 재고·7일 판매량: 내보내기가 없어 화면의 표를 읽는다
+const stockPage = agent + "stock/fully-mgt/sale-manage/board/sku-sale-out";
+const agentPages = { goods: goodsList, sales: salesPage, stock: stockPage };
+
+// 화면 위쪽(헤더)에 보이는 글자: agentseller 판매점 메뉴 구조를 확인하는 데 쓴다
+function topBar() {
+  const seen = new Set();
+  return [...document.querySelectorAll("body *")]
+    .filter((e) => {
+      const r = e.getBoundingClientRect();
+      return (
+        r.top >= 0 &&
+        r.bottom <= 80 &&
+        r.width > 0 &&
+        e.children.length === 0 &&
+        (e.innerText || "").trim()
+      );
+    })
+    .map((e) => e.innerText.trim())
+    .filter((t) => !seen.has(t) && seen.add(t))
+    .slice(0, 30)
+    .join(" | ");
+}
+// agentseller 인증 화면의 "商家中心" 입구만 누른다(로그인·권한 동의는 누르지 않는다)
+function enterAgent() {
+  const el = [...document.querySelectorAll("a,button,span,div")]
+    .reverse()
+    .find(
+      (e) =>
+        e.getClientRects().length &&
+        e.children.length <= 1 &&
+        /^商家中心\s*[>›]?$/.test((e.innerText || "").trim()),
+    );
+  if (!el)
+    return { clicked: false, text: document.body.innerText.slice(0, 300) };
+  el.click();
+  return { clicked: true };
+}
+// 상품 목록이 뜰 때까지 기다리고, 화면에 판매점 이름이 보이는지 확인한다
+async function readGoods(target) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (e) =>
+    e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
+  const button = () =>
+    [...document.querySelectorAll("button,a,span")]
+      .reverse()
+      .find((e) => visible(e) && (e.innerText || "").trim() === "下载查询结果");
+  for (let i = 0; i < 80 && !button(); i++) await sleep(250);
+  // 표 내용이 채워질 시간을 조금 더 준다
+  for (let i = 0; i < 40 && !/\d{8,}/.test(document.body.innerText); i++)
+    await sleep(250);
+  const text = document.body.innerText;
+  return {
+    ready: !!button(),
+    shopSeen: text.includes(target),
+    total: (text.match(/共\s*(\d+)\s*条/) || [])[1] || "",
+    head: text.slice(0, 600),
+  };
+}
+// 마케팅 데이터 화면: 기간을 넣고 조회한 뒤 한 페이지 500개로 맞춘다.
+// preset: "7" | "30" (근 N일 버튼이 있으면 그걸 누른다), start/end: YYYY-MM-DD
+async function prepareSales(target, preset, start, end) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (e) =>
+    e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
+  const byText = (re, sel = "button,a,span,div,li,label") =>
+    [...document.querySelectorAll(sel)]
+      .reverse()
+      .find(
+        (e) =>
+          visible(e) &&
+          e.children.length <= 1 &&
+          re.test((e.innerText || "").trim()),
+      );
+  const readDates = () =>
+    [...document.querySelectorAll("input")]
+      .filter(visible)
+      .flatMap((e) =>
+        (e.value.match(/\d{4}[-/]\d\d[-/]\d\d/g) || []).map((d) =>
+          d.replace(/\//g, "-"),
+        ),
+      );
+  const applied = () => {
+    const d = readDates();
+    return d[0] === start && d[1] === end;
+  };
+  // 펼쳐진 달력에서 해당 월을 찾아 그 날짜 칸을 누른다
+  async function pickDay(day) {
+    const [y, m, d] = day.split("-").map(Number);
+    const cellsOf = (box) =>
+      [...box.querySelectorAll("td")].filter(
+        (e) => visible(e) && /^\d{1,2}$/.test(e.innerText.trim()),
+      );
+    for (let i = 0; i < 24; i++) {
+      const heads = [...document.querySelectorAll("div,span,th,button")]
+        .filter((e) => visible(e))
+        .map((e) => [
+          e,
+          /^(\d{4})\s*年\s*(\d{1,2})\s*月$/.exec((e.innerText || "").trim()),
+        ])
+        .filter(([, t]) => t)
+        .map(([e, t]) => ({ e, at: t[1] * 12 + Number(t[2]) }));
+      if (!heads.length) return "no calendar";
+      const want = y * 12 + m;
+      const hit = heads.filter((h) => h.at === want).at(-1);
+      if (hit) {
+        let box = hit.e;
+        while (box && cellsOf(box).length < 28) box = box.parentElement;
+        if (!box) return "no cells";
+        const same = cellsOf(box).filter(
+          (e) => Number(e.innerText.trim()) === d,
+        );
+        const cell = d <= 15 ? same[0] : same.at(-1); // 앞뒤 달의 같은 숫자 제외
+        if (!cell) return "no day";
+        (cell.querySelector("div,span") || cell).click();
+        await sleep(400);
+        return "ok";
+      }
+      const back = heads[0].at > want;
+      const arrows = [
+        ...document.querySelectorAll(
+          back ? '[class*="prev" i]' : '[class*="next" i]',
+        ),
+      ].filter(
+        (e) =>
+          visible(e) && !e.closest('[class*="pagination" i],[class*="PGT_" i]'),
+      );
+      const arrow =
+        arrows.find((e) => /month/i.test(String(e.className))) || arrows.at(-1);
+      if (!arrow) return "no arrow";
+      arrow.click();
+      await sleep(250);
+    }
+    return "month not found";
+  }
+  const out = { steps: [] };
+  for (let i = 0; i < 80 && !byText(/^批量导出数据$/); i++) await sleep(250);
+  out.ready = !!byText(/^批量导出数据$/);
+  // 1) 기간
+  const presetBtn =
+    preset && byText(new RegExp("^(近|最近)\\s*" + preset + "\\s*(天|日)$"));
+  if (presetBtn) {
+    presetBtn.click();
+    out.steps.push("preset " + presetBtn.innerText.trim());
+  } else {
+    const inputs = [...document.querySelectorAll("input")].filter(visible);
+    const dated = inputs.filter((e) => /\d{4}[-/]\d\d[-/]\d\d/.test(e.value));
+    const from =
+      inputs.find((e) => /开始|起始|start/i.test(e.placeholder || "")) ||
+      dated[0];
+    const to =
+      inputs.find((e) => /结束|截止|end/i.test(e.placeholder || "")) ||
+      dated[1];
+    out.inputs = inputs.slice(0, 12).map((e) => e.placeholder || e.value);
+    const put = async (el, v) => {
+      el.focus();
+      el.click();
+      await sleep(200);
+      const set = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      ).set;
+      set.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      el.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+      await sleep(300);
+    };
+    // 읽기 전용 칸에 글자를 넣으면 보이기만 하고 조회에는 안 먹으므로 달력으로 간다
+    if (from && to && !from.readOnly && !to.readOnly) {
+      await put(from, start);
+      await put(to, end);
+      document.body.click();
+      out.steps.push("dates " + from.value + " ~ " + to.value);
+    } else out.steps.push(from && to ? "readonly dates" : "no date inputs");
+    // 글자로 안 들어가는 달력이면 날짜 칸을 직접 누른다
+    if (!applied() && (from || dated[0])) {
+      (from || dated[0]).click();
+      await sleep(500);
+      for (const day of [start, end])
+        out.steps.push("calendar " + day + " " + (await pickDay(day)));
+      const ok = byText(/^(确定|确认)$/, "button");
+      if (ok) ok.click();
+      await sleep(400);
+    }
+  }
+  await sleep(400);
+  // 2) 조회
+  const query = byText(/^(查询|搜索)$/, "button");
+  if (query) {
+    query.click();
+    out.steps.push("query");
+    await sleep(2500);
+  }
+  // 3) 한 페이지 500개
+  const has500 = () =>
+    byText(/^500\s*条\/页$/, "span,div,li") ||
+    [...document.querySelectorAll("input")].some(
+      (e) => visible(e) && /^500/.test(e.value),
+    );
+  if (!has500()) {
+    const picker = [
+      ...document.querySelectorAll(
+        '[class*="pagination" i] [class*="select" i],[class*="Pagination" i] [class*="Select" i]',
+      ),
+    ].find(visible);
+    if (picker) {
+      picker.click();
+      await sleep(500);
+      const opt = byText(/^500(\s*条\/页)?$/, "[role=option],li,span,div");
+      if (opt) {
+        opt.click();
+        out.steps.push("page 500");
+        await sleep(2000);
+      } else out.steps.push("no 500 option");
+    } else out.steps.push("no page picker");
+  } else out.steps.push("page 500 already");
+  const text = document.body.innerText;
+  out.shopSeen = text.includes(target);
+  out.total = (text.match(/共有?\s*(\d+)\s*条/) || [])[1] || "";
+  out.dates = readDates().slice(0, 2);
+  out.verified = applied();
+  out.head = text.slice(0, 500);
+  return out;
+}
+// 재고 화면의 표를 읽는다: 합쳐진 칸(rowspan)을 풀고, 스크롤하며 모으고, 다음 페이지로 넘어간다.
+// 형식을 미리 알 수 없으므로 머리글과 칸의 글자를 그대로 돌려준다.
+async function scrapeStock(target) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (e) =>
+    e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
+  const clean = (t) =>
+    (t || "")
+      .replace(/[ \t\u00a0]+/g, " ")
+      .replace(/\s*\n\s*/g, "\n")
+      .trim();
+  // 합쳐진 칸을 풀어 각 행이 같은 열 수를 갖게 한다
+  const grid = (trs) => {
+    const out = [];
+    const carry = [];
+    for (const tr of trs) {
+      const line = [];
+      let c = 0;
+      const fill = () => {
+        while (carry[c]?.left > 0) {
+          line[c] = carry[c].text;
+          carry[c].left--;
+          c++;
+        }
+      };
+      for (const cell of tr.children) {
+        fill();
+        const text = clean(cell.innerText);
+        for (let k = 0; k < (cell.colSpan || 1); k++) {
+          line[c] = text;
+          if (cell.rowSpan > 1) carry[c] = { left: cell.rowSpan - 1, text };
+          c++;
+        }
+      }
+      fill();
+      out.push(line);
+    }
+    return out;
+  };
+  const bodyRows = (t) =>
+    [...t.querySelectorAll("tbody tr")].filter(
+      (tr) => tr.closest("table") === t && visible(tr) && tr.innerText.trim(),
+    );
+  // 번호가 든 행이 있는 표 중 열이 가장 많은 것이 본문 표
+  const width = (t) => Math.max(0, ...grid(bodyRows(t)).map((r) => r.length));
+  const main = () =>
+    [...document.querySelectorAll("table")]
+      .filter((t) => visible(t) && /\d{6,}/.test(t.tBodies[0]?.innerText || ""))
+      .sort((a, b) => width(b) - width(a))[0];
+  for (let i = 0; i < 80 && !main(); i++) await sleep(250);
+  const total = () =>
+    Number((document.body.innerText.match(/共有?\s*(\d+)\s*条/) || [])[1]) || 0;
+  const pager = () =>
+    [...document.querySelectorAll('[class*="pagination" i],[class*="PGT_" i]')]
+      .filter(visible)
+      .sort((a, b) => b.innerText.length - a.innerText.length)[0];
+  const diag = { pages: [] };
+  if (main()) {
+    // 한 페이지 건수를 가장 큰 값으로
+    const size = [
+      ...(pager()?.querySelectorAll('[class*="select" i],input') || []),
+    ].find(visible);
+    if (size) {
+      size.click();
+      await sleep(600);
+      const opts = [
+        ...document.querySelectorAll('[role="option"],li,[class*="option" i]'),
+      ].filter(
+        (e) => visible(e) && /^\d{2,3}(\s*条\/页)?$/.test(e.innerText.trim()),
+      );
+      const best = opts.sort(
+        (a, b) => parseInt(b.innerText) - parseInt(a.innerText),
+      )[0];
+      diag.pageSize = best?.innerText.trim() || "그대로";
+      if (best) best.click();
+      else document.body.click();
+      await sleep(2000);
+    }
+  }
+  // 머리글: 여러 줄이면 "위/아래"로 합친다. 본문과 열 수가 같은 것을 고른다.
+  const header = (cols) => {
+    const heads = [...document.querySelectorAll("table")]
+      .filter((t) => visible(t) && t.tHead)
+      .map((t) => grid([...t.tHead.rows]))
+      .map((g) =>
+        Array.from({ length: Math.max(0, ...g.map((r) => r.length)) }, (_, c) =>
+          [...new Set(g.map((r) => r[c]).filter(Boolean))].join("/"),
+        ),
+      );
+    return (
+      heads.find((h) => h.length === cols) ||
+      heads.sort((a, b) => b.length - a.length)[0] ||
+      []
+    );
+  };
+  const rows = new Map();
+  const take = () => {
+    const t = main();
+    if (!t) return;
+    for (const line of grid(bodyRows(t))) {
+      const cells = Array.from(line, (x) => x || "");
+      const key = cells.join("\u0001");
+      if (/\d{6,}/.test(key)) rows.set(key, cells);
+    }
+  };
+  // 표를 담은 스크롤 상자만 움직인다(왼쪽 메뉴 등은 건드리지 않음)
+  const scrollers = () => {
+    const out = [];
+    for (let e = main(); e; e = e.parentElement)
+      if (e.scrollHeight > e.clientHeight + 20 && e.clientHeight > 150)
+        out.push(e);
+    return out;
+  };
+  const started = Date.now();
+  for (let page = 1; page <= 100; page++) {
+    for (const b of scrollers()) b.scrollTop = 0;
+    await sleep(400);
+    for (let still = 0, n = 0; still < 3 && n < 400; n++) {
+      take();
+      const before = scrollers()
+        .map((b) => b.scrollTop)
+        .join();
+      for (const b of scrollers()) b.scrollTop += b.clientHeight * 0.5;
+      await sleep(250);
+      const after = scrollers()
+        .map((b) => b.scrollTop)
+        .join();
+      still = before === after ? still + 1 : 0;
+    }
+    take();
+    diag.pages.push(rows.size);
+    const next = [
+      ...(pager()?.querySelectorAll('[class*="next" i]') || []),
+    ].find(visible);
+    const off =
+      !next ||
+      next.disabled ||
+      next.getAttribute("aria-disabled") === "true" ||
+      /disabled/i.test(String(next.className));
+    if (off) {
+      diag.end = next ? "마지막 페이지" : "다음 버튼 없음";
+      break;
+    }
+    if (Date.now() - started > 8 * 60000) {
+      diag.end = "시간 초과";
+      break;
+    }
+    const old = main()?.tBodies[0]?.innerText;
+    (next.querySelector("button,a") || next).click();
+    let moved = false;
+    for (let i = 0; i < 40 && !moved; i++) {
+      await sleep(250);
+      const now = main()?.tBodies[0]?.innerText;
+      moved = !!now && now !== old;
+    }
+    if (!moved) {
+      diag.end = "다음 페이지로 넘어가지 않음";
+      break;
+    }
+    await sleep(500);
+  }
+  const list = [...rows.values()];
+  const cols = Math.max(0, ...list.map((r) => r.length));
+  const text = document.body.innerText;
+  diag.tables = [...document.querySelectorAll("table")]
+    .filter(visible)
+    .slice(0, 6)
+    .map((t) => ({
+      cls: String(t.className).slice(0, 100),
+      rows: bodyRows(t).length,
+      cols: width(t),
+    }));
+  diag.pager = (pager()?.innerText || "").slice(0, 200);
+  diag.sample = (main()?.tBodies[0]?.rows[0]?.outerHTML || "").slice(0, 4000);
+  return {
+    head: header(cols),
+    rows: list,
+    total: total(),
+    shopSeen: text.includes(target),
+    diag,
+  };
+}
+async function exportSales() {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (e) =>
+    e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
+  const button = [...document.querySelectorAll("button,a,span")]
+    .reverse()
+    .find((e) => visible(e) && (e.innerText || "").trim() === "批量导出数据");
+  if (!button) throw Error("salesButton");
+  // 批量导出数据는 선택한 행만 내보내므로, 먼저 표 머리의 전체 선택을 누른다
+  const boxes = () =>
+    [...document.querySelectorAll('input[type="checkbox"]')].filter((b) => {
+      const wrap = b.closest("label,span,div") || b;
+      return visible(wrap);
+    });
+  const headBox = () =>
+    boxes().find((b) =>
+      b.closest("thead,[class*='thead' i],[class*='header' i]"),
+    );
+  const checked = () =>
+    boxes().filter(
+      (b) =>
+        !b.closest("thead,[class*='thead' i],[class*='header' i]") && b.checked,
+    ).length;
+  const rowsN = () =>
+    boxes().filter(
+      (b) => !b.closest("thead,[class*='thead' i],[class*='header' i]"),
+    ).length;
+  const all = headBox();
+  if (!all) throw Error("salesSelectAll");
+  if (!all.checked || checked() < rowsN()) {
+    (all.closest("label") || all).click();
+    for (let i = 0; i < 20 && checked() < rowsN(); i++) await sleep(150);
+  }
+  const selected = checked();
+  if (!selected) throw Error("salesNoneSelected");
+  await sleep(300);
+  button.click();
+  let dialog = "";
+  for (let i = 0; i < 20; i++) {
+    await sleep(250);
+    const box = [
+      ...document.querySelectorAll('[class*="modal" i],[role="dialog"]'),
+    ].find((e) => visible(e) && (e.innerText || "").trim());
+    if (!box) continue;
+    dialog = box.innerText.trim().slice(0, 300);
+    const ok = [...box.querySelectorAll("button")].find(
+      (b) =>
+        visible(b) &&
+        /^(确认|确定|导出|下载|确认导出)$/.test(b.innerText.trim()),
+    );
+    if (ok) {
+      ok.click();
+      break;
+    }
+  }
+  return { clicked: true, dialog, selected, rows: rowsN() };
+}
+async function exportGoods() {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (e) =>
+    e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
+  const find = (label) =>
+    [...document.querySelectorAll("button,a,span")]
+      .reverse()
+      .find((e) => visible(e) && (e.innerText || "").trim() === label);
+  const button = find("下载查询结果");
+  if (!button) throw Error("goodsButton");
+  button.click();
+  // 확인 창이 뜨면 그 안의 확인 버튼만 누른다
+  let dialog = "";
+  for (let i = 0; i < 16; i++) {
+    await sleep(250);
+    const box = [
+      ...document.querySelectorAll('[class*="modal" i],[role="dialog"]'),
+    ].find((e) => visible(e) && (e.innerText || "").trim());
+    if (!box) continue;
+    dialog = box.innerText.trim().slice(0, 300);
+    const ok = [...box.querySelectorAll("button")].find(
+      (b) => visible(b) && /^(确认|确定|导出|下载)$/.test(b.innerText.trim()),
+    );
+    if (ok) {
+      ok.click();
+      break;
+    }
+  }
+  return { clicked: true, dialog };
+}
+
+// Runs in the seller page. Use the current-login badge to find peer store rows.
+async function storeMenu(action, target) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (e) =>
+    e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
+  const text = (e) => e.innerText?.replace(/\s+/g, " ").trim() || "";
+  function find(re) {
+    return [
+      ...document.querySelectorAll(
+        "span,div,p,b,li,button,a,small,label,strong",
+      ),
+    ]
+      .reverse()
+      .find((e) => visible(e) && re.test(text(e)));
+  }
+  for (let i = 0; i < 50; i++) {
+    if (find(/^切换店铺$/)) break;
+    const header =
+      find(/^\d+\s*人关注$/) || document.elementFromPoint(innerWidth - 65, 30);
+    if (
+      i % 12 === 0 &&
+      header &&
+      header.getBoundingClientRect().top < 85 &&
+      header.getBoundingClientRect().left > innerWidth * 0.6
+    )
+      header.click();
+    await sleep(250);
+  }
+  const badge = find(/^当前登录$/);
+  if (!badge || !find(/^切换店铺$/)) throw Error("menu");
+  let rows = [];
+  for (
+    let node = badge;
+    node && node !== document.body;
+    node = node.parentElement
+  ) {
+    const rect = node.getBoundingClientRect();
+    if (rect.width < 220 || rect.height < 30 || rect.height > 100) continue;
+    const peers = [...node.parentElement.children].filter(
+      (e) =>
+        visible(e) &&
+        text(e) &&
+        Math.abs(e.getBoundingClientRect().height - rect.height) < 10,
+    );
+    if (peers.length >= 3 && peers.length <= 8) {
+      rows = peers;
+      break;
+    }
+  }
+  const shops = rows
+    .map((el) => ({
+      el,
+      semi: /半\s*托\s*管/.test(text(el)),
+      current: text(el).includes("当前登录"),
+      name: text(el)
+        .replace(/当前登录|半\s*托\s*管/g, "")
+        .trim(),
+    }))
+    .filter((s) => !s.semi);
+  if (
+    shops.length !== 3 ||
+    shops.some((s) => !s.name) ||
+    new Set(shops.map((s) => s.name)).size !== 3
+  )
+    throw Error("stores");
+  const current = shops.find((s) => s.current)?.name;
+  const names = shops.map((s) => s.name);
+  if (action === "switch") {
+    const shop = shops.find((s) => s.name === target);
+    if (!shop) throw Error("store");
+    if (!shop.current) {
+      setTimeout(() => shop.el.click(), 80);
+      return { switching: true };
+    }
+  }
+  document.elementFromPoint(innerWidth - 65, 30)?.click();
+  if (find(/^切换店铺$/)) document.body.click();
+  return { names, current };
+}
+// exportIt=false: 목록만 100건으로 맞추고 내보내기는 누르지 않는다(매칭만 할 때)
+async function prepareExport(exportIt = true) {
+  const visible = (e) =>
+    e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
+  const find = (sel, label) =>
+    [...document.querySelectorAll(sel)]
+      .reverse()
+      .find((e) => visible(e) && e.innerText?.trim() === label);
+  async function until(fn) {
+    for (let i = 0; i < 60; i++) {
+      const val = fn();
+      if (val) return val;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    throw Error("list");
+  }
+  (await until(() => find("[role=tab],span,div,li,button", "全部"))).click();
+  await until(() => find("button", "导出列表数据"));
+  const first = () => document.body.innerText.match(/FH\d{8,}/)?.[0];
+  await until(first);
+  if (
+    !find("span,div", "100") &&
+    ![...document.querySelectorAll("input")].some(
+      (e) => visible(e) && e.value === "100",
+    )
+  ) {
+    const picker = [
+      ...document.querySelectorAll(
+        '[class*="pagination" i] [class*="select" i]',
+      ),
+    ].find(visible);
+    if (picker) {
+      picker.click();
+      (await until(() => find("[role=option],li,span,div", "100"))).click();
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+  if (!exportIt) {
+    const total = Number(
+      document.body.innerText.match(/共有?\s*(\d+)\s*条(?!数据)/)?.[1],
+    );
+    return { first: first(), count: Math.min(total || 100, 100) };
+  }
+  find("button", "导出列表数据").click();
+  const count = Number(
+    await until(
+      () =>
+        document.body.innerText.match(
+          /共\s*(\d+)\s*条数据[，,]\s*确认导出/,
+        )?.[1],
+    ),
+  );
+  const total = Number(
+    document.body.innerText.match(/共有?\s*(\d+)\s*条(?!数据)/)?.[1],
+  );
+  if (!first() || count !== Math.min(total || 100, 100)) throw Error("count");
+  return { first: first(), count };
+}
+// Runs in the seller page. 발송서 행마다 화면에 보이는 상품·수량 정보를 원문 그대로 읽는다.
+async function scrapeRows(expect, skip = [], withPkg = true) {
+  const clean = (t) =>
+    (t || "")
+      .replace(/[ \t\u00a0]+/g, " ")
+      .replace(/\n\s*\n+/g, "\n")
+      .trim();
+  const FH = /FH\d{8,}/g;
+  const own = (e) => new Set(e.innerText?.match(FH) || []);
+  const cellsOf = (tr) => [...tr.cells].map((c) => clean(c.innerText));
+  const rows = new Map();
+  const holders = new Map(); // FH -> 그 발송서의 화면 요소(包裹详情 링크를 찾는 데 씀)
+  const skipped = new Set(skip); // 이미 包裹详情을 읽어 둔 발송서
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (e) =>
+    e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
+  // 오른쪽에서 열리는 상세 창: 화면 오른쪽 끝에 붙은 높은 패널
+  const diag = { steps: [] };
+  const describe = (e) => {
+    const r = e.getBoundingClientRect();
+    return {
+      tag: e.tagName,
+      cls: String(e.className || "").slice(0, 120),
+      role: e.getAttribute("role") || "",
+      pos: getComputedStyle(e).position,
+      rect: [r.left, r.top, r.width, r.height].map(Math.round),
+      text: (e.innerText || "").trim().slice(0, 300),
+    };
+  };
+  async function openPackage(fh) {
+    const link = holders
+      .get(fh)
+      ?.flatMap((h) => [...h.querySelectorAll("a,button,span,div")])
+      .find(
+        (e) =>
+          visible(e) &&
+          e.children.length <= 1 &&
+          /^包裹详情/.test((e.innerText || "").trim()),
+      );
+    if (!diag.link)
+      diag.link = link ? link.outerHTML.slice(0, 400) : "not found";
+    if (!link) return "";
+    await closeDrawers(); // 앞 행의 창이 남아 있으면 화면이 잠긴다
+    // 이 행의 备货单号(WB…): 창이 이 행의 것인지 확인하는 데 쓴다
+    const wb = (rows.get(fh)?.text.match(/WB\d{6,}/) || [])[0];
+    link.click();
+    let panel;
+    for (let i = 0; i < 30 && !panel; i++) {
+      await sleep(200);
+      panel = drawers().find((d) => {
+        const t = d.innerText || "";
+        return /SKU ID/.test(t) && (!wb || t.includes(wb));
+      });
+    }
+    if (!diag.panel) diag.panel = panel ? describe(panel) : "not found";
+    if (!panel) {
+      diag.misses = (diag.misses || 0) + 1;
+      await closeDrawers();
+      return "";
+    }
+    await sleep(250); // 표 나머지가 채워질 시간
+    // 표 칸 구분(탭)은 살려 둔다: SKU ID / 属性集 / 实际发货数 를 나누는 데 쓴다
+    const text = (panel.innerText || "")
+      .replace(/[ \u00a0]+/g, " ")
+      .replace(/\n\s*\n+/g, "\n")
+      .trim()
+      .slice(0, 6000);
+    await closeDrawers();
+    return text;
+  }
+  // 包裹详情 창: 오른쪽에서 나오는 Drawer (실제 화면: Drawer_content / drawer-body)
+  const drawers = () =>
+    [
+      ...document.querySelectorAll(
+        '[class*="Drawer_content"],[class*="drawer-body" i],[class*="drawer-content" i]',
+      ),
+    ].filter((d) => visible(d) && /包裹详情/.test(d.innerText || ""));
+  const openWrappers = () =>
+    [
+      ...document.querySelectorAll(
+        '[class*="Drawer_outerWrapper"][class*="Drawer_visible"],[class*="drawer-open" i]',
+      ),
+    ].filter(visible);
+  async function closeDrawers() {
+    for (let i = 0; i < 20 && openWrappers().length + drawers().length; i++) {
+      const box = openWrappers()[0] || drawers()[0];
+      const close = [
+        ...box.querySelectorAll(
+          '[class*="Drawer_close"],[class*="close" i],[aria-label*="close" i],[aria-label*="关闭"]',
+        ),
+      ].find(visible);
+      const mask = box.querySelector(
+        '[class*="Drawer_mask"],[class*="mask" i]',
+      );
+      if (close) close.click();
+      else if (mask && visible(mask)) mask.click();
+      else
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+      await sleep(250);
+    }
+    if (openWrappers().length + drawers().length)
+      diag.stuck = (diag.stuck || 0) + 1;
+  }
+  const findLeaves = () =>
+    [...document.querySelectorAll("body *")].filter(
+      (e) =>
+        e.children.length === 0 &&
+        e.getClientRects().length &&
+        /^FH\d{8,}$/.test((e.innerText || "").trim()),
+    );
+  const take = (leaf) => {
+    const fh = leaf.innerText.trim();
+    if (rows.has(fh)) return;
+    const tr = leaf.closest("tr");
+    const item = { fh, cells: [], extra: [], text: "", imgs: [] };
+    if (tr) {
+      // 고정 열 때문에 표가 여러 개로 나뉜 경우 같은 순번의 행을 모두 모은다
+      const table = tr.closest("table");
+      const body = tr.parentElement;
+      const index = [...body.children].indexOf(tr);
+      let wrap = table.parentElement;
+      for (let i = 0; i < 6 && wrap.querySelectorAll("table").length < 2; i++)
+        wrap = wrap.parentElement || wrap;
+      let span = 0;
+      for (
+        let next = tr.nextElementSibling;
+        next && !own(next).size && span < 40;
+        next = next.nextElementSibling
+      )
+        span++;
+      const parts = [...wrap.querySelectorAll("table")]
+        .map((t) => t.tBodies[0]?.children[index])
+        .filter(Boolean);
+      holders.set(fh, parts.length ? parts : [tr]);
+      for (const part of parts.length ? parts : [tr]) {
+        item.cells.push(...cellsOf(part));
+        item.imgs.push(
+          ...[...part.querySelectorAll("img")].map((i) => i.src).slice(0, 3),
+        );
+        // 한 발송서의 SKU가 아래 행들로 이어지면 붙인다.
+        // 몇 줄인지는 발송서 번호가 있는 표에서 다음 발송서까지 세어 정한다.
+        let next = part.nextElementSibling;
+        for (let k = 0; k < span && next; k++, next = next.nextElementSibling)
+          item.extra.push(cellsOf(next));
+      }
+      item.text = clean(item.cells.join("\n"));
+    } else {
+      let node = leaf;
+      while (
+        node.parentElement &&
+        node.parentElement !== document.body &&
+        own(node.parentElement).size < 2
+      )
+        node = node.parentElement;
+      holders.set(fh, [node]);
+      item.text = clean(node.innerText).slice(0, 4000);
+      item.imgs = [...node.querySelectorAll("img")]
+        .map((i) => i.src)
+        .slice(0, 3);
+    }
+    rows.set(fh, item);
+  };
+  // 표가 보이는 행만 그리므로(가상 스크롤), 맨 위부터 내려가며 보이는 행을 계속 모은다.
+  // 같은 FH 번호는 처음 읽은 한 번만 남긴다.
+  const boxes = () =>
+    [...document.querySelectorAll("*")].filter(
+      (b) => b.scrollHeight > b.clientHeight + 20 && b.clientHeight > 200,
+    );
+  // 내보내기 확인 창 등이 남아 있으면 화면이 잠겨 스크롤이 안 되므로 먼저 닫는다
+  for (let i = 0; i < 10; i++) {
+    const modal = [
+      ...document.querySelectorAll('[class*="modal" i],[role="dialog"]'),
+    ].find((e) => visible(e) && /导出|确认/.test(e.innerText || ""));
+    if (!modal) break;
+    const close = [
+      ...modal.querySelectorAll('[class*="close" i],[aria-label*="关闭"]'),
+    ].find(visible);
+    if (close) close.click();
+    else
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    await sleep(400);
+  }
+  diag.start = {
+    leaves: findLeaves().length,
+    fhInText: new Set(document.body.innerText.match(FH) || []).size,
+    trs: document.querySelectorAll("tbody tr").length,
+    bodyOverflow: getComputedStyle(document.body).overflow,
+    htmlOverflow: getComputedStyle(document.documentElement).overflow,
+    scrollY,
+    docHeight: document.documentElement.scrollHeight,
+    innerHeight,
+    boxes: boxes()
+      .slice(0, 8)
+      .map((b) => ({
+        ...describe(b),
+        text: "",
+        sh: b.scrollHeight,
+        ch: b.clientHeight,
+        oy: getComputedStyle(b).overflowY,
+      })),
+    modals: [...document.querySelectorAll('[class*="modal" i],[role="dialog"]')]
+      .filter(visible)
+      .slice(0, 5)
+      .map(describe),
+    pager: (document.body.innerText.match(/共\s*\d+\s*条[^\n]{0,40}/) || [
+      "",
+    ])[0],
+  };
+  window.scrollTo(0, 0);
+  for (const b of boxes()) b.scrollTop = 0;
+  await new Promise((r) => setTimeout(r, 400));
+  let still = 0;
+  for (let i = 0; i < 200 && still < 4; i++) {
+    findLeaves().forEach(take);
+    // 새로 읽은 발송서마다 包裹详情을 열어 SKU 정보를 읽는다
+    for (const [fh, item] of rows)
+      if (
+        withPkg &&
+        !("pkg" in item) &&
+        !skipped.has(fh) &&
+        holders.get(fh)?.[0]?.isConnected
+      )
+        item.pkg = await openPackage(fh);
+    if (expect && rows.size >= expect) break;
+    const before = [scrollY, ...boxes().map((b) => b.scrollTop)].join();
+    window.scrollBy(0, Math.round(innerHeight * 0.6));
+    for (const b of boxes()) b.scrollTop += Math.round(b.clientHeight * 0.6);
+    // 자체 스크롤을 쓰는 표는 마지막 행을 보이게 하거나 휠 이벤트를 받아야 움직인다
+    const last = findLeaves().at(-1);
+    if (last) {
+      last.scrollIntoView({ block: "start" });
+      last.dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaY: innerHeight * 0.6,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    const after = [scrollY, ...boxes().map((b) => b.scrollTop)].join();
+    const size = rows.size;
+    still = before === after && size === diag.lastSize ? still + 1 : 0; // 더 내려가지 않으면 끝
+    diag.lastSize = size;
+    if (diag.steps.length < 30)
+      diag.steps.push([scrollY, size, findLeaves().length]);
+  }
+  findLeaves().forEach(take);
+  for (const [fh, item] of rows)
+    if (
+      withPkg &&
+      !("pkg" in item) &&
+      !skipped.has(fh) &&
+      holders.get(fh)?.[0]?.isConnected
+    )
+      item.pkg = await openPackage(fh);
+  window.scrollTo(0, 0);
+  const head = [...document.querySelectorAll("thead th")]
+    .map((th) => clean(th.innerText))
+    .filter(Boolean);
+  const api = [
+    ...new Set(
+      performance
+        .getEntriesByType("resource")
+        .map((e) => e.name.split("?")[0])
+        .filter((u) => /api/i.test(u)),
+    ),
+  ].slice(0, 40);
+  diag.end = { rows: rows.size, scrollY };
+  return { head, rows: [...rows.values()], api, diag };
+}
+function confirmExport({ first, count }) {
+  if (
+    !document.body.innerText.includes(first) ||
+    Number(
+      document.body.innerText.match(/共\s*(\d+)\s*条数据[，,]\s*确认导出/)?.[1],
+    ) !== count
+  )
+    throw Error("changed");
+  const buttons = [...document.querySelectorAll("button")].filter(
+    (e) => e.getClientRects().length && e.innerText.trim() === "确认",
+  );
+  if (buttons.length !== 1) throw Error("confirm");
+  buttons[0].click();
+  return true;
+}
+// 이미 열어 둔 판매자 센터 탭을 우선 쓴다: 같은 창의 탭 → 가장 최근에 본 탭 → 없으면 새 탭
+async function sellerTab(windowId) {
+  // 상품 수집 뒤 상품 목록에 남은 탭도 다시 쓴다(홈으로 돌려보낸다)
+  const tabs = await chrome.tabs.query({
+    url: [home + "*", ...Object.values(agentPages).map((p) => p + "*")],
+  });
+  tabs.sort(
+    (a, b) =>
+      (b.windowId === windowId) - (a.windowId === windowId) ||
+      (b.lastAccessed || 0) - (a.lastAccessed || 0),
+  );
+  const tab = tabs[0];
+  if (!tab) return chrome.tabs.create({ windowId, active: true, url: home });
+  await chrome.windows.update(tab.windowId, { focused: true });
+  const url = tab.url?.split(/[?#]/)[0] || "";
+  // 로그인 화면 등 다른 페이지면 홈으로 보내서 로그인 상태를 확인한다
+  return chrome.tabs.update(tab.id, {
+    active: true,
+    ...(url === shipping || url.startsWith(home + "main/")
+      ? {}
+      : { url: home }),
+  });
+}
+async function run(command, sender) {
+  const { action, target } = command;
+  const windowId = sender.tab.windowId;
+  const tab =
+    action === "open"
+      ? await sellerTab(windowId)
+      : await chrome.tabs.get(command.tabId);
+  if (
+    tab.id === sender.tab.id ||
+    (action !== "open" &&
+      !tab.url?.startsWith(home) &&
+      !tab.url?.startsWith(agent))
+  )
+    throw Error("tab");
+  const tabId = tab.id;
+  const inject = async (func, ...args) => {
+    const [out] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func,
+      args,
+    });
+    if (!out?.result) throw Error(func.name);
+    return out.result;
+  };
+  const path = async () => {
+    const state = await chrome.tabs.get(tabId);
+    return state.status === "complete" ? state.url?.split(/[?#]/)[0] : "";
+  };
+  async function ready() {
+    let moved = false;
+    for (let i = 0; i < 100; i++) {
+      await wait(400);
+      const p = await path();
+      if (p === shipping) return;
+      if (!moved && (p === home || p?.startsWith(home + "main/"))) {
+        moved = true;
+        await chrome.tabs.update(tabId, { url: shipping });
+      }
+    }
+    throw Error("page");
+  }
+  if (action === "open") {
+    await ready();
+    return { tabId, ...(await inject(storeMenu, "read", null)) };
+  }
+  // 상품 기본정보: 판매자 센터에서 판매점을 바꾼 뒤 상품 목록으로 간다
+  if (Object.hasOwn(agentPages, action)) {
+    const page = agentPages[action];
+    if ((await path()) !== shipping) {
+      await chrome.tabs.update(tabId, { url: shipping });
+      await ready();
+    }
+    // 상품 목록 등에서 막 돌아온 화면은 메뉴가 늦게 그려지므로 몇 번 다시 시도한다
+    const menu = async (act, who) => {
+      for (let i = 0; ; i++) {
+        try {
+          return await inject(storeMenu, act, who);
+        } catch (e) {
+          if (i >= 3) throw e;
+          await wait(2000);
+          if (i === 1) {
+            await chrome.tabs.update(tabId, { url: shipping });
+            await ready();
+          }
+        }
+      }
+    };
+    // agentseller 화면에서 판매점 바꾸기: 실패해도 멈추지 않고 결과만 알린다(서버가 SKC로 다시 확인)
+    async function switchAgent(page) {
+      try {
+        let got = await inject(storeMenu, "switch", target);
+        if (got.switching) {
+          await wait(3000);
+          for (let i = 0; i < 40; i++) {
+            await wait(500);
+            const p = await path();
+            if (p === page) break;
+            if (p?.startsWith(agent) && i % 10 === 5)
+              await chrome.tabs.update(tabId, { url: page });
+          }
+          await wait(1500);
+          got = await inject(storeMenu, "read", null);
+        }
+        return {
+          ok: got.current === target,
+          current: got.current,
+          names: got.names,
+        };
+      } catch (e) {
+        let top = "";
+        try {
+          top = await inject(topBar);
+        } catch {}
+        return { ok: false, error: e.message, top };
+      }
+    }
+    let info = await menu("switch", target);
+    if (info.switching) {
+      await wait(2500);
+      await ready();
+      info = await menu("read", null);
+    }
+    if (info.current !== target) throw Error("wrongStore");
+    await chrome.tabs.update(tabId, { url: page });
+    let entered = 0;
+    for (let i = 0; i < 100; i++) {
+      await wait(500);
+      const p = await path();
+      if (p === page) {
+        // agentseller는 판매자 센터의 판매점 전환을 따라오지 않으므로 여기서도 바꾼다
+        const agentStore = await switchAgent(page);
+        const out =
+          action === "goods"
+            ? await inject(readGoods, target)
+            : action === "stock"
+              ? // 판매점이 다르면 몇 분씩 읽지 않고 바로 알린다
+                agentStore.current && !agentStore.ok
+                ? {}
+                : await inject(scrapeStock, target)
+              : await inject(
+                  prepareSales,
+                  target,
+                  command.preset || "",
+                  command.start || "",
+                  command.end || "",
+                );
+        return { ...out, agentStore };
+      }
+      if (p?.startsWith(agent + "auth/") && entered < 2 && i % 8 === 4) {
+        entered++;
+        await inject(enterAgent);
+      } else if (p?.startsWith(agent) && p !== page && i % 10 === 9)
+        await chrome.tabs.update(tabId, { url: page });
+    }
+    throw Error("agentLogin");
+  }
+  // 이미 열린 마케팅 데이터 화면에서 기간만 바꿔 다시 조회(날짜별 수집)
+  if (action === "salesPeriod") {
+    if ((await path()) !== salesPage) throw Error("tab");
+    return inject(prepareSales, command.target, "", command.start, command.end);
+  }
+  if (action === "salesExport") {
+    if ((await path()) !== salesPage) throw Error("tab");
+    return inject(exportSales);
+  }
+  if (action === "goodsExport") {
+    if ((await path()) !== goodsList) throw Error("tab");
+    return inject(exportGoods);
+  }
+  if ((await path()) !== shipping) throw Error("tab");
+  if (action === "confirm") return inject(confirmExport, command.info);
+  if (action === "details")
+    return inject(
+      scrapeRows,
+      command.count || 0,
+      command.skip || [],
+      command.pkg !== false,
+    );
+  if (action !== "prepare" && action !== "visit") throw Error("action");
+  let info = await inject(storeMenu, "switch", target);
+  if (info.switching) {
+    await wait(2500);
+    await ready();
+    // Reload the list after a switch so previous store rows cannot be exported.
+    await chrome.tabs.update(tabId, { url: shipping });
+    await wait(1200);
+    await ready();
+    info = await inject(storeMenu, "read", null);
+  }
+  if (info.current !== target) throw Error("wrongStore");
+  return inject(prepareExport, action === "prepare");
+}
+chrome.runtime.onMessage.addListener((command, sender, reply) => {
+  if (!sender.tab || sender.origin !== "http://127.0.0.1:4318") return;
+  run(command, sender).then(
+    (data) => reply({ data }),
+    (e) => reply({ error: e.message }),
+  );
+  return true;
+});

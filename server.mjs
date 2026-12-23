@@ -1,0 +1,943 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { copyFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import {
+  readFile,
+  writeFile,
+  mkdir,
+  rename,
+  rm,
+  readdir,
+} from "node:fs/promises";
+import { parseExcel } from "./src/workbook.js";
+import { parseProducts, isProductSheet } from "./src/productSheet.js";
+import { createHash } from "node:crypto";
+import { readSales, parseSales } from "./src/salesSheet.js";
+import { parseStock } from "./src/stockSheet.js";
+import { verifyStore } from "./src/verify.js";
+import { parseDetail } from "./src/details.js";
+import { I18N } from "./src/i18n.js";
+import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+process.chdir(fileURLToPath(new URL(".", import.meta.url)));
+const port = Number(process.env.PORT) || 4318,
+  host = "127.0.0.1",
+  origin = "http://" + host + ":" + port;
+const folder = "collections";
+const productFolder = folder + "/products";
+const detailFolder = folder + "/details";
+const salesFolder = folder + "/sales";
+const stockFolder = folder + "/stock";
+const dev = process.argv.includes("--dev");
+const vite =
+  dev &&
+  (await import("vite").then((v) =>
+    v.createServer({
+      server: {
+        middlewareMode: true,
+        cors: false,
+        watch: { ignored: ["**/collections/**"] },
+      },
+    }),
+  ));
+let busy = false;
+// 터미널 진행 표시: [12:30:01] 메시지 (한국 시간)
+const log = (...parts) =>
+  console.log(
+    "[" + new Date(Date.now() + 9 * 3600000).toISOString().slice(11, 19) + "]",
+    ...parts,
+  );
+// 수동 내보내기는 바로 발송서 목록을 연다(로그인돼 있으면 그대로 목록이 뜬다)
+const sellerHome =
+  "https://seller.kuajingmaihuo.com/main/order-manager/shipping-list";
+// 앱이 어느 브라우저에 떠 있든 이 컴퓨터의 Chrome(평소 로그인한 프로필)으로 판매자 센터를 연다
+function openChrome() {
+  const [cmd, args] =
+    process.platform === "darwin"
+      ? ["open", ["-a", "Google Chrome", sellerHome]]
+      : process.platform === "win32"
+        ? ["cmd", ["/c", "start", "", "chrome", sellerHome]]
+        : ["google-chrome", [sellerHome]];
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
+    child.once("error", () => resolve(false));
+    child.once("spawn", () => {
+      child.unref();
+      resolve(true);
+    });
+  });
+}
+// 파일명의 한국 시각(YYYY-MM-DD-HHMMSSmmm) -> "YYYY-MM-DD HH:MM:SS"
+const collectedAt = (file) => {
+  const m = /(\d{4}-\d\d-\d\d)-(\d\d)(\d\d)(\d\d)\d{3}\.xlsx$/.exec(file);
+  return m ? m[1] + " " + m[2] + ":" + m[3] + ":" + m[4] : "";
+};
+// 화면에서 읽은 발송서별 상품 정보(판매점마다 시간순으로 합침)
+async function storeDetails() {
+  const out = new Map();
+  for (const file of (await readdir(detailFolder)).sort()) {
+    const match = /^(.+)__\d{4}-\d\d-\d\d-\d{9}\.json$/.exec(file);
+    if (!match) continue;
+    const { rows } = JSON.parse(
+      await readFile(join(detailFolder, file), "utf8"),
+    );
+    const map = out.get(match[1]) || {};
+    for (const row of rows) {
+      // 이번에 包裹详情을 건너뛴 행은 예전에 읽어 둔 내용을 이어서 쓴다
+      // 예전 버전이 잘못 읽은 안내문 등은 버린다(SKU 표가 있어야 包裹详情)
+      const ok = (t) => (/SKU ID/.test(t || "") ? t : "");
+      const pkg = ok(row.pkg) || ok(map[row.fh]?.pkg) || "";
+      map[row.fh] = {
+        ...parseDetail({ ...row, pkg }),
+        text: row.text,
+        pkg,
+      };
+    }
+    out.set(match[1], map);
+  }
+  return out;
+}
+async function saveDetails(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 8 * 1024 * 1024) throw Error("too large");
+    chunks.push(chunk);
+  }
+  const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  if (!validName(body?.name) || !Array.isArray(body.rows)) throw Error("bad");
+  // 같은 FH 번호는 한 행만 남긴다
+  const unique = new Map();
+  for (const r of body.rows) if (/^FH\d{8,}$/.test(r?.fh)) unique.set(r.fh, r);
+  const rows = [...unique.values()].map((r) => ({
+    fh: r.fh,
+    text: String(r.text || "").slice(0, 8000),
+    cells: (r.cells || []).map(String).slice(0, 60),
+    extra: (r.extra || []).slice(0, 40).map((x) => [].concat(x).map(String)),
+    imgs: (r.imgs || []).map(String).slice(0, 3),
+    ...(typeof r.pkg === "string" && /SKU ID/.test(r.pkg)
+      ? { pkg: r.pkg.slice(0, 8000) }
+      : {}),
+  }));
+  // 화면의 店铺名称가 수집 중인 계정과 다르면 그 행은 버린다
+  const wrongShop = rows.filter((r) => {
+    const shop = parseDetail(r).shop;
+    return shop && shop !== body.name;
+  });
+  if (wrongShop.length)
+    rows.splice(0, rows.length, ...rows.filter((r) => !wrongShop.includes(r)));
+  log(
+    "상품 정보 ·",
+    body.name,
+    "· 화면 " +
+      rows.length +
+      "행 · 包裹详情 " +
+      rows.filter((r) => r.pkg).length +
+      "건",
+    wrongShop.length ? "· 店铺名称 불일치 " + wrongShop.length + "행 제외" : "",
+  );
+  if (!rows.length)
+    return { rows: 0, saved: false, wrongShop: wrongShop.length };
+  const json = JSON.stringify({
+    name: body.name,
+    head: (body.head || []).map(String).slice(0, 40),
+    api: (body.api || []).map(String).slice(0, 40),
+    diag:
+      JSON.stringify(body.diag || null).length < 200000
+        ? body.diag || null
+        : null,
+    rows,
+  });
+  // 화면 구조 진단(가장 최근 것 하나만 유지)
+  if (body.diag)
+    await writeFile(
+      join(detailFolder, ".diag-" + body.name + ".json"),
+      JSON.stringify(body.diag, null, 1),
+      { mode: 0o600 },
+    );
+  // 직전 저장본과 같으면 다시 저장하지 않는다
+  const prev = (await readdir(detailFolder))
+    .filter((f) => f.startsWith(body.name + "__"))
+    .sort()
+    .at(-1);
+  if (prev) {
+    const old = JSON.parse(await readFile(join(detailFolder, prev), "utf8"));
+    if (JSON.stringify(old.rows) === JSON.stringify(rows)) {
+      log("  변경 없음 · 저장 안 함");
+      return {
+        rows: rows.length,
+        saved: false,
+        wrongShop: wrongShop.length,
+        fhs: rows.map((r) => r.fh),
+      };
+    }
+  }
+  const file = body.name + "__" + stamp() + ".json";
+  await writeFile(join(detailFolder, file), json, { mode: 0o600 });
+  log("  저장 ·", "details/" + file);
+  return {
+    rows: rows.length,
+    saved: true,
+    file,
+    wrongShop: wrongShop.length,
+    fhs: rows.map((r) => r.fh),
+  };
+}
+// 판매점마다 모든 수집본을 합친다. 같은 발송서 번호는 최근 수집본의 값(상태 등)을 쓴다.
+async function latest() {
+  const files = await readdir(folder);
+  const stores = new Map();
+  for (const file of files.sort()) {
+    const match = /^(.+)__([0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{9})\.xlsx$/.exec(
+      file,
+    );
+    if (match) stores.set(match[1], [...(stores.get(match[1]) || []), file]);
+  }
+  if (!stores.size) return latestSingle();
+  const details = await storeDetails();
+  const accounts = await Promise.all(
+    [...stores].map(async ([name, list]) => {
+      const rows = new Map();
+      const history = [];
+      let dup = 0;
+      for (const file of list) {
+        const data = parseExcel(await readFile(join(folder, file)), I18N.ko);
+        let added = 0,
+          changed = 0;
+        for (const r of data.raw) {
+          const old = rows.get(r[0]);
+          if (!old) added++;
+          else if (old[2] !== r[2]) changed++;
+          rows.delete(r[0]); // 최근 값이 뒤로 가도록 다시 넣는다
+          rows.set(r[0], r);
+        }
+        dup = data.dup;
+        history.push({
+          file,
+          at: collectedAt(file),
+          rows: data.raw.length,
+          added,
+          changed,
+          total: rows.size,
+        });
+      }
+      return {
+        name,
+        file: list.at(-1),
+        files: list.length,
+        history,
+        details: details.get(name) || {},
+        // FH 번호 기준으로 상품 정보가 붙은 발송서 수
+        linked: [...rows.keys()].filter((fh) => details.get(name)?.[fh]).length,
+        raw: [...rows.values()],
+        dup,
+      };
+    }),
+  );
+  // 같은 발송서 번호가 두 판매점에 있으면 계정이 뒤바뀐 수집본이 있다는 뜻이다
+  const owner = new Map();
+  for (const a of accounts)
+    for (const r of a.raw)
+      owner.set(r[0], [...(owner.get(r[0]) || []), a.name]);
+  const conflicts = [...owner]
+    .filter(([, s]) => s.length > 1)
+    .map(([n, stores]) => ({ n, stores }));
+  return { accounts, conflicts };
+}
+async function latestSingle() {
+  const files = await readdir(folder);
+  const file = files
+    .filter((f) => /^\d{4}-\d\d-\d\d-\d{9}\.xlsx$/.test(f))
+    .sort()
+    .pop();
+  if (!file) return null;
+  const path = join(folder, file);
+  try {
+    return { file: file || path, ...parseExcel(await readFile(path), I18N.ko) };
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
+}
+// 계정(판매점)마다 가장 최근 상품 기본정보 파일 하나
+async function products() {
+  const latestFile = new Map();
+  for (const file of (await readdir(productFolder)).sort()) {
+    const match = /^(.+)__\d{4}-\d\d-\d\d-\d{9}\.xlsx$/.exec(file);
+    if (match) latestFile.set(match[1], file);
+  }
+  const out = {};
+  for (const [name, file] of latestFile)
+    out[name] = {
+      file,
+      ...parseProducts(await readFile(join(productFolder, file))),
+    };
+  return out;
+}
+const stamp = () =>
+  new Date(Date.now() + 9 * 3600000)
+    .toISOString()
+    .slice(0, 23)
+    .replace("T", "-")
+    .replace(/[:.]/g, "");
+async function saveProducts(req, name) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 20 * 1024 * 1024) throw Error("too large");
+    chunks.push(chunk);
+  }
+  const bytes = Buffer.concat(chunks);
+  const data = parseProducts(bytes);
+  const file = name + "__" + stamp() + ".xlsx";
+  await writeFile(join(productFolder, file), bytes, { mode: 0o600 });
+  return { file, ...data };
+}
+// 내려받은 상품 기본정보가 정말 그 판매점 것인지: 발송서 화면에서 읽어 둔 SKC와 겹치는지 본다.
+// 다른 판매점의 SKC와만 겹치거나, 다른 판매점에 이미 저장된 파일과 똑같으면 저장하지 않는다.
+async function verifyProducts(bytes, name, shopSeen) {
+  const { items } = parseProducts(bytes);
+  const skcs = new Set(items.map((x) => x.skc));
+  const details = await storeDetails();
+  const overlap = {};
+  for (const [store, map] of details) {
+    const known = new Set(
+      Object.values(map)
+        .map((d) => d.skc)
+        .filter(Boolean),
+    );
+    overlap[store] = [...known].filter((x) => skcs.has(x)).length;
+  }
+  const others = Object.entries(overlap).filter(
+    ([store, n]) => store !== name && n > 0,
+  );
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  let same = null;
+  for (const [store, info] of Object.entries(await products())) {
+    const old = await readFile(join(productFolder, info.file));
+    if (createHash("sha256").update(old).digest("hex") === hash) {
+      same = store;
+      if (store !== name) break;
+    }
+  }
+  log(
+    "  상품 엑셀 확인 · SKU " + items.length + "개 · SKC " + skcs.size + "개",
+    "· 이 판매점 SKC 겹침 " + (overlap[name] || 0),
+    others.length
+      ? "· 다른 판매점 겹침 " + others.map(([s, n]) => s + " " + n).join(", ")
+      : "",
+    "· 화면 판매점명 " + (shopSeen ? "확인" : "못 찾음"),
+  );
+  if (same && same !== name)
+    throw Error("wrongStore · " + same + "에 이미 저장된 파일과 같습니다");
+  if (others.length && !overlap[name])
+    throw Error("wrongStore · " + others[0][0] + "의 상품으로 보입니다");
+  if (!overlap[name] && !shopSeen)
+    throw Error("unverified · 이 판매점의 상품인지 확인할 수 없습니다");
+  return { items, unchanged: same === name };
+}
+async function watchProducts(res, name, shopSeen) {
+  const dir = join(homedir(), "Downloads");
+  const before = new Set(await readdir(dir));
+  res.writeHead(200, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+  });
+  res.flushHeaders();
+  log("상품 엑셀 대기 ·", name, "· ~/Downloads (최대 3분)");
+  try {
+    for (let i = 0; i < 360 && !res.destroyed; i++) {
+      await delay(500);
+      for (const e of await readdir(dir, { withFileTypes: true })) {
+        if (!e.isFile() || before.has(e.name) || !/\.xlsx$/i.test(e.name))
+          continue;
+        before.add(e.name);
+        const bytes = await readFile(join(dir, e.name));
+        if (!isProductSheet(bytes)) continue; // 발송서 등 다른 엑셀은 건너뛴다
+        log("  다운로드 확인 ·", e.name);
+        const { items, unchanged } = await verifyProducts(
+          bytes,
+          name,
+          shopSeen,
+        );
+        if (unchanged) {
+          log("  변경 없음 · 저장 안 함");
+          return res.end(JSON.stringify({ name, unchanged: true, items }));
+        }
+        const file = name + "__" + stamp() + ".xlsx";
+        await writeFile(join(productFolder, file), bytes, { mode: 0o600 });
+        log("  저장 ·", file);
+        return res.end(JSON.stringify({ name, file, items }));
+      }
+    }
+    log("  상품 엑셀 없음 · 시간 초과");
+    res.end("null");
+  } catch (e) {
+    log("  저장 안 함 ·", e.message.split("\n")[0]);
+    res.end(JSON.stringify({ error: e.message.split("\n")[0] }));
+  }
+}
+// 판매점마다 알고 있는 SKC·SKU·SPU 번호(발송서 화면 + 상품 기본정보)
+async function knownIds() {
+  const out = new Map();
+  const add = (store, v) => {
+    if (!v) return;
+    if (!out.has(store)) out.set(store, new Set());
+    out.get(store).add(String(v));
+  };
+  for (const [store, map] of await storeDetails())
+    for (const d of Object.values(map)) {
+      add(store, d.skc);
+      add(store, d.spu);
+      for (const x of d.skuIds || []) add(store, x);
+    }
+  for (const [store, info] of Object.entries(await products()))
+    for (const x of info.items) {
+      add(store, x.skc);
+      add(store, x.spu);
+      add(store, x.sku);
+    }
+  return out;
+}
+// 매출(마케팅 데이터) 수집본: 판매점마다 저장한 파일 목록
+async function sales() {
+  const out = {};
+  for (const file of (await readdir(salesFolder)).sort()) {
+    const m = /^(.+)__(\d{4}-\d\d-\d\d-\d{9})(?:__(.+))?\.xlsx$/.exec(file);
+    if (!m) continue;
+    let info = { head: [], items: [] };
+    try {
+      info = parseSales(await readFile(join(salesFolder, file)));
+    } catch {}
+    (out[m[1]] ||= []).push({
+      file,
+      period: m[3] || "",
+      rows: info.items.length,
+      currency: info.currency || "",
+      head: info.head.slice(0, 40),
+      items: info.items,
+    });
+  }
+  return out;
+}
+// 재고: 판매점마다 가장 최근에 읽은 화면 자료
+async function stock() {
+  const newest = new Map();
+  for (const file of (await readdir(stockFolder)).sort()) {
+    const m = /^(.+)__\d{4}-\d\d-\d\d-\d{9}\.json$/.exec(file);
+    if (m) newest.set(m[1], file);
+  }
+  const out = {};
+  for (const [name, file] of newest) {
+    const body = JSON.parse(await readFile(join(stockFolder, file), "utf8"));
+    out[name] = { file, total: body.total, ...parseStock(body) };
+  }
+  return out;
+}
+async function saveStock(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 20 * 1024 * 1024) throw Error("too large");
+    chunks.push(chunk);
+  }
+  const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  if (!validName(body?.name) || !Array.isArray(body.rows)) throw Error("bad");
+  const { name } = body;
+  // 화면 구조 확인용(판매점마다 가장 최근 것 하나)
+  await writeFile(
+    join(stockFolder, ".diag-" + name + ".json"),
+    JSON.stringify(body.diag || null, null, 1).slice(0, 200000),
+    { mode: 0o600 },
+  );
+  const head = (body.head || []).map(String).slice(0, 80);
+  const rows = body.rows.slice(0, 20000).map((r) =>
+    []
+      .concat(r)
+      .map((c) => String(c ?? "").slice(0, 2000))
+      .slice(0, 80),
+  );
+  const total = Number(body.total) || 0;
+  const ids = new Set(
+    rows.flatMap((r) => r.join(" ").match(/\d{6,14}/g) || []),
+  );
+  const overlap = {};
+  for (const [store, set] of await knownIds())
+    overlap[store] = [...ids].filter((x) => set.has(x)).length;
+  const other = Object.entries(overlap)
+    .filter(([store]) => store !== name)
+    .sort((a, b) => b[1] - a[1])[0];
+  log(
+    "재고 ·",
+    name,
+    "· " + rows.length + "행" + (total ? " / 화면 표시 " + total + "건" : ""),
+    "· 머리글 " + (head.join(" | ").replace(/\s+/g, " ").slice(0, 200) || "-"),
+    "· 이 판매점 번호 겹침 " + (overlap[name] || 0),
+    other?.[1] ? "· 다른 판매점 겹침 " + other.join(" ") : "",
+    body.diag?.end ? "· " + String(body.diag.end).slice(0, 40) : "",
+  );
+  if (!rows.length) throw Error("stockEmpty");
+  if (other && other[1] > (overlap[name] || 0))
+    throw Error("wrongStore · " + other[0] + "의 자료로 보입니다");
+  if (!overlap[name] && !body.storeOk)
+    throw Error("unverified · 이 판매점 자료인지 확인할 수 없습니다");
+  const file = name + "__" + stamp() + ".json";
+  await writeFile(
+    join(stockFolder, file),
+    JSON.stringify({ name, head, rows, total }),
+    { mode: 0o600 },
+  );
+  log("  저장 ·", file);
+  return { name, file, rows: rows.length, total };
+}
+async function watchSales(res, name, shopSeen, period) {
+  const dir = join(homedir(), "Downloads");
+  const before = new Set(await readdir(dir));
+  res.writeHead(200, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+  });
+  res.flushHeaders();
+  log(
+    "매출 엑셀 대기 ·",
+    name,
+    period ? "· " + period : "",
+    "· ~/Downloads (최대 5분)",
+  );
+  try {
+    for (let i = 0; i < 600 && !res.destroyed; i++) {
+      await delay(500);
+      for (const e of await readdir(dir, { withFileTypes: true })) {
+        if (!e.isFile() || before.has(e.name) || !/\.xlsx$/i.test(e.name))
+          continue;
+        before.add(e.name);
+        // 발송서·상품 기본정보 엑셀은 건너뛴다
+        if (/^\d{4}-\d{2}-\d{2}( \(\d+\))?\.xlsx$/.test(e.name)) continue;
+        const bytes = await readFile(join(dir, e.name));
+        if (isProductSheet(bytes)) continue;
+        log("  다운로드 확인 ·", e.name);
+        const { sheets, ids } = readSales(bytes);
+        const overlap = {};
+        for (const [store, set] of await knownIds())
+          overlap[store] = [...ids].filter((x) => set.has(x)).length;
+        const others = Object.entries(overlap).filter(
+          ([store, n]) => store !== name && n > 0,
+        );
+        log(
+          "  매출 엑셀 확인 · " + (sheets[0]?.rows || 0) + "행",
+          "· 머리글 " + (sheets[0]?.head.slice(0, 8).join(" | ") || "-"),
+          "· 이 판매점 번호 겹침 " + (overlap[name] || 0),
+          others.length
+            ? "· 다른 판매점 겹침 " +
+                others.map(([s, n]) => s + " " + n).join(", ")
+            : "",
+          "· 화면 판매점명 " + (shopSeen ? "확인" : "못 찾음"),
+        );
+        // 머리글만 있고 자료가 0행이면 저장하지 않는다(기간·조회가 안 먹었을 가능성)
+        if (!sheets[0]?.rows) throw Error("salesEmpty");
+        if (
+          others.length &&
+          (overlap[name] || 0) < Math.max(...others.map((o) => o[1]))
+        )
+          throw Error("wrongStore · " + others[0][0] + "의 자료로 보입니다");
+        if (!overlap[name] && !shopSeen)
+          throw Error("unverified · 이 판매점 자료인지 확인할 수 없습니다");
+        const tag = period.replace(/[^\d~-]/g, "").slice(0, 30);
+        // 다른 기간 자료와 내용이 똑같으면 기간이 바뀌지 않은 채 받은 것이다
+        const items = parseSales(bytes).items;
+        if (items.length >= 3) {
+          const same = ((await sales())[name] || []).find(
+            (f) =>
+              f.period !== tag &&
+              JSON.stringify(f.items) === JSON.stringify(items),
+          );
+          if (same) throw Error("salesSame · " + same.period);
+        }
+        const file = name + "__" + stamp() + (tag ? "__" + tag : "") + ".xlsx";
+        await writeFile(join(salesFolder, file), bytes, { mode: 0o600 });
+        log("  저장 ·", file);
+        return res.end(
+          JSON.stringify({
+            name,
+            file,
+            rows: sheets[0]?.rows || 0,
+            head: sheets[0]?.head.slice(0, 40) || [],
+          }),
+        );
+      }
+    }
+    log("  매출 엑셀 없음 · 시간 초과");
+    res.end("null");
+  } catch (e) {
+    log("  저장 안 함 ·", e.message.split("\n")[0]);
+    res.end(JSON.stringify({ error: e.message.split("\n")[0] }));
+  }
+}
+const validName = (name) =>
+  typeof name === "string" &&
+  !!name.trim() &&
+  !/[\\/\x00-\x1f]|半托管|^\./.test(name) &&
+  Buffer.byteLength(name) <= 200;
+// 판매점별 기존 수집본의 발송서 번호와 가장 늦은 생성 시각
+async function knownStores() {
+  const known = new Map();
+  for (const file of (await readdir(folder)).sort()) {
+    const match = /^(.+)__\d{4}-\d\d-\d\d-\d{9}\.xlsx$/.exec(file);
+    if (!match) continue;
+    const { raw } = parseExcel(await readFile(join(folder, file)), I18N.ko);
+    const k = known.get(match[1]) || {
+      ids: new Set(),
+      status: new Map(),
+      last: "",
+    };
+    for (const r of raw) {
+      k.ids.add(r[0]);
+      k.status.set(r[0], r[2]); // 파일을 시간순으로 읽으므로 최근 상태가 남는다
+      if ((r[1] || "") > k.last) k.last = r[1];
+    }
+    known.set(match[1], k);
+  }
+  return known;
+}
+async function save(tmp, store) {
+  const data = parseExcel(await readFile(tmp), I18N.ko);
+  if (
+    data.raw.length + data.dup !== (store?.count ?? 100) ||
+    (store && !data.raw.some((r) => r[0] === store.first))
+  )
+    throw Error("Unexpected row count");
+  // 계정이 뒤바뀐 파일은 저장하지 않는다
+  const known = await knownStores();
+  const { name, matched } = verifyStore(data.raw, known, store?.name);
+  // 새 발송서도, 상태가 바뀐 발송서도 없으면 같은 내용을 또 저장하지 않는다
+  const prev = known.get(name)?.status || new Map();
+  const added = data.raw.filter((r) => !prev.has(r[0])).length;
+  const changed = data.raw.filter(
+    (r) => prev.has(r[0]) && prev.get(r[0]) !== r[2],
+  ).length;
+  log(
+    "엑셀 확인 ·",
+    name || "판매점 미확인",
+    "·",
+    data.raw.length + "건 · 신규 " + added + " · 상태 변경 " + changed,
+    matched ? "· 기존 발송서 " + matched + "건 일치" : "",
+  );
+  if (name && !added && !changed) {
+    log("  변경 없음 · 저장 안 함");
+    return {
+      file: null,
+      name,
+      matched,
+      added,
+      changed,
+      unchanged: true,
+      ...data,
+    };
+  }
+  const file =
+    (name ? name + "__" : "") +
+    new Date(Date.now() + 9 * 3600000)
+      .toISOString()
+      .slice(0, 23)
+      .replace("T", "-")
+      .replace(/[:.]/g, "") +
+    ".xlsx";
+  await rename(tmp, folder + "/" + file);
+  log("  저장 ·", file);
+  return { file, name, matched, added, changed, ...data };
+}
+async function watchChrome(res, store) {
+  const dir = join(homedir(), "Downloads");
+  const before = new Set(await readdir(dir));
+  const tmp = folder + "/.download";
+  res.writeHead(200, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+  });
+  res.flushHeaders();
+  log(
+    "다운로드 대기 ·",
+    store?.name || "수동 내보내기",
+    "· ~/Downloads (최대 2분)",
+  );
+  try {
+    for (let i = 0; i < 240 && !res.destroyed; i++) {
+      await delay(500);
+      const name = (await readdir(dir, { withFileTypes: true })).find(
+        (e) =>
+          e.isFile() &&
+          !before.has(e.name) &&
+          /^\d{4}-\d{2}-\d{2}( \(\d+\))?\.xlsx$/.test(e.name),
+      );
+      if (name) {
+        log("  다운로드 확인 ·", name.name);
+        await copyFile(join(dir, name.name), tmp);
+        return res.end(JSON.stringify(await save(tmp, store)));
+      }
+    }
+    log("  다운로드 없음 · 시간 초과");
+    res.end("null");
+  } catch (e) {
+    log("  저장 안 함 ·", e.message.split("\n")[0]);
+    res.end(JSON.stringify({ error: e.message.split("\n")[0] }));
+  } finally {
+    await rm(tmp, { force: true });
+  }
+}
+await mkdir(productFolder, { recursive: true, mode: 0o700 });
+await mkdir(detailFolder, { recursive: true, mode: 0o700 });
+await mkdir(salesFolder, { recursive: true, mode: 0o700 });
+await mkdir(stockFolder, { recursive: true, mode: 0o700 });
+const server = createServer(async (req, res) => {
+  const path = req.url.split("?")[0];
+  const reply = (status, data) => {
+    res.writeHead(status, {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify(data));
+  };
+  if (req.headers.host !== host + ":" + port) return reply(403, {});
+  try {
+    if (path.startsWith("/api/")) {
+      if (
+        req.headers["x-temu"] !== "1" ||
+        (req.headers.origin && req.headers.origin !== origin)
+      )
+        return reply(403, {});
+      if (path === "/api/latest" && req.method === "GET")
+        return reply(200, await latest());
+      if (
+        path === "/api/log" &&
+        req.method === "POST" &&
+        req.headers.origin === origin
+      ) {
+        let text = "";
+        for await (const chunk of req) {
+          text += chunk;
+          if (text.length > 1000) break;
+        }
+        log(text.replace(/[\x00-\x1f]+/g, " ").slice(0, 300));
+        return reply(200, {});
+      }
+      if (
+        path === "/api/details" &&
+        req.method === "POST" &&
+        req.headers.origin === origin
+      ) {
+        try {
+          return reply(200, await saveDetails(req));
+        } catch (e) {
+          return reply(422, { error: e.message });
+        }
+      }
+      if (path === "/api/products" && req.method === "GET")
+        return reply(200, await products());
+      if (
+        path === "/api/products" &&
+        req.method === "POST" &&
+        req.headers.origin === origin
+      ) {
+        let name;
+        try {
+          name = decodeURIComponent(req.headers["x-temu-store"] || "");
+        } catch {
+          return reply(400, {});
+        }
+        if (!validName(name)) return reply(400, {});
+        try {
+          return reply(200, await saveProducts(req, name));
+        } catch (e) {
+          return reply(422, { error: e.message });
+        }
+      }
+      if (path === "/api/stock" && req.method === "GET")
+        return reply(200, await stock());
+      if (
+        path === "/api/stock" &&
+        req.method === "POST" &&
+        req.headers.origin === origin
+      ) {
+        try {
+          return reply(200, await saveStock(req));
+        } catch (e) {
+          return reply(422, { error: e.message.split("\n")[0] });
+        }
+      }
+      if (path === "/api/sales" && req.method === "GET")
+        return reply(200, await sales());
+      if (
+        path === "/api/sales/watch" &&
+        req.method === "POST" &&
+        req.headers.origin === origin
+      ) {
+        let name, period;
+        try {
+          name = decodeURIComponent(req.headers["x-temu-store"] || "");
+          period = decodeURIComponent(req.headers["x-temu-period"] || "");
+        } catch {
+          return reply(400, {});
+        }
+        if (!validName(name) || period.length > 60) return reply(400, {});
+        if (busy) return reply(409, {});
+        busy = true;
+        try {
+          return await watchSales(
+            res,
+            name,
+            req.headers["x-temu-shop-seen"] === "1",
+            period,
+          );
+        } finally {
+          busy = false;
+        }
+      }
+      if (
+        path === "/api/products/watch" &&
+        req.method === "POST" &&
+        req.headers.origin === origin
+      ) {
+        let name;
+        try {
+          name = decodeURIComponent(req.headers["x-temu-store"] || "");
+        } catch {
+          return reply(400, {});
+        }
+        if (!validName(name)) return reply(400, {});
+        if (busy) return reply(409, {});
+        busy = true;
+        try {
+          return await watchProducts(
+            res,
+            name,
+            req.headers["x-temu-shop-seen"] === "1",
+          );
+        } finally {
+          busy = false;
+        }
+      }
+      if (
+        path === "/api/chrome" &&
+        req.method === "POST" &&
+        req.headers.origin === origin
+      ) {
+        if (busy) return reply(409, {});
+        busy = true;
+        try {
+          const meta = req.headers["x-temu-store"];
+          let store = null;
+          if (meta) {
+            try {
+              store = JSON.parse(decodeURIComponent(meta));
+            } catch {
+              return reply(400, {});
+            }
+            if (
+              !store ||
+              typeof store.name !== "string" ||
+              !store.name.trim() ||
+              /[\\/\x00-\x1f]|半托管/.test(store.name) ||
+              Buffer.byteLength(store.name) > 200 ||
+              !/^FH\d{8,}$/.test(store.first) ||
+              !Number.isInteger(store.count) ||
+              store.count < 1 ||
+              store.count > 100
+            )
+              return reply(400, {});
+          }
+          if (req.headers["x-temu-open"] === "1" && !(await openChrome()))
+            return reply(500, { error: "chrome" });
+          return await watchChrome(res, store);
+        } finally {
+          busy = false;
+        }
+      }
+      return reply(404, {});
+    }
+    if (path === "/temu.html") {
+      res.writeHead(302, { Location: "/" });
+      return res.end();
+    }
+    if (vite) return vite.middlewares(req, res);
+    const asset = path === "/" ? "/index.html" : path;
+    if (!/^\/(index\.html|assets\/[\w-]+\.(js|css))$/.test(asset))
+      return reply(404, {});
+    const body = await readFile("dist" + asset);
+    res.setHeader(
+      "Content-Type",
+      asset.endsWith(".js")
+        ? "text/javascript"
+        : asset.endsWith(".css")
+          ? "text/css"
+          : "text/html; charset=utf-8",
+    );
+    res.end(body);
+  } catch (e) {
+    console.error(e.message.split("\n")[0]);
+    reply(500, {});
+  }
+});
+
+server.once("error", async (error) => {
+  if (vite) await vite.close();
+  if (error.code !== "EADDRINUSE") {
+    console.error(error.message);
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    const response = await fetch(origin, {
+      redirect: "error",
+      signal: AbortSignal.timeout(2000),
+    });
+    if (
+      response.ok &&
+      (await response.text()).includes("<title>Temu 발송서 분류</title>")
+    ) {
+      // 이미 떠 있는 서버가 예전 코드면(새 기능 주소가 404) 그 서버를 먼저 꺼야 한다
+      const probe = await fetch(origin + "/api/stock", {
+        headers: { "X-Temu": "1" },
+        signal: AbortSignal.timeout(2000),
+      }).catch(() => null);
+      if (probe?.status === 404) {
+        let pid = "";
+        try {
+          const { execFileSync } = await import("node:child_process");
+          pid = execFileSync("lsof", ["-tiTCP:" + port, "-sTCP:LISTEN"])
+            .toString()
+            .trim();
+        } catch {}
+        console.error(
+          "예전 버전의 Temu 서버가 이미 " +
+            port +
+            "번 포트를 쓰고 있어서 새 서버를 띄우지 못했습니다." +
+            (pid ? " (PID " + pid + ")" : ""),
+        );
+        console.error(
+          "그 서버를 띄운 터미널 창에서 Ctrl+C를 누르거나, kill " +
+            (pid || "<PID>") +
+            " 후 npm start를 다시 실행하세요.",
+        );
+        process.exitCode = 1;
+        return;
+      }
+      console.log("Temu 발송서 분류가 이미 실행 중입니다.");
+      console.log("Chrome에서 열기 → " + origin + "/");
+      if (dev)
+        console.log("개발 서버를 새로 시작하려면 기존 서버를 먼저 종료하세요.");
+      return;
+    }
+  } catch {
+    // The port may belong to a non-HTTP service.
+  }
+  console.error(
+    port + "번 포트가 사용 중이며 Temu 앱의 응답을 확인할 수 없습니다.",
+  );
+  process.exitCode = 1;
+});
+server.listen(port, host, () => console.log(origin));

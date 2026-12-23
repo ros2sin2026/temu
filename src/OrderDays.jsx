@@ -1,3 +1,4 @@
+import DateInput from "./DateInput.jsx";
 import React from "react";
 import { statusKeys, cls } from "./model";
 
@@ -8,7 +9,8 @@ const ymd = (t) => {
     .join("-");
 };
 // 발주 생성일 범위: 빠른 선택 + 직접 입력
-export function DateRange({ D, value, onChange }) {
+export function DateRange({ L, value, onChange }) {
+  const D = L.days;
   const ago = (n) => ymd(Date.now() - n * 86400000);
   const quick = [
     ["all", "", ""],
@@ -31,16 +33,16 @@ export function DateRange({ D, value, onChange }) {
         ))}
       </div>
       <span className="dates">
-        <input
-          type="date"
+        <DateInput
+          L={L}
           aria-label={D.from}
           value={value.from}
           max={value.to || undefined}
           onChange={(e) => onChange({ ...value, from: e.target.value })}
         />
         ~
-        <input
-          type="date"
+        <DateInput
+          L={L}
           aria-label={D.to}
           value={value.to}
           min={value.from || undefined}

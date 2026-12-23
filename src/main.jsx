@@ -1,3 +1,4 @@
+import DateInput from "./DateInput.jsx";
 import Filters from "./Filters";
 import {
   collectStores,
@@ -390,16 +391,16 @@ function SalesCollect({ L, sales, connected, busy, names, onCollect }) {
         </div>
         {preset === "" ? (
           <span className="dates">
-            <input
-              type="date"
+            <DateInput
+              L={L}
               aria-label={S.from}
               value={range.start}
               max={today}
               onChange={(e) => setRange({ ...range, start: e.target.value })}
             />
             ~
-            <input
-              type="date"
+            <DateInput
+              L={L}
               aria-label={S.to}
               value={range.end}
               max={today}
@@ -1794,7 +1795,7 @@ function App() {
         ) : view === "orders" ? (
           <>
             {/* 발주 데이터로 만든 도표(상태·날짜·도시·유형)를 표 위에 함께 둔다. 도표를 누르면 표가 걸러진다 */}
-            <DateRange D={L.days} value={days} onChange={setDays} />
+            <DateRange L={L} value={days} onChange={setDays} />
             <Charts
               {...{ ...model, matching, filter, L, lang, sel }}
               range={days}

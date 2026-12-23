@@ -20,6 +20,8 @@ export const I18N = {
         e +
         ")",
     },
+    dateEmpty: "연도. 월. 일.",
+    dateText: (y, m, d) => y + ". " + m + ". " + d + ".",
     sections: {
       dashboard: "대시보드",
       orders: "발주 관리",
@@ -511,8 +513,10 @@ export const I18N = {
         e +
         ")",
     },
+    dateEmpty: "年/月/日",
+    dateText: (y, m, d) => y + "/" + m + "/" + d,
     sections: {
-      dashboard: "仪表盘",
+      dashboard: "综合数据",
       orders: "发货单管理",
       inventory: "库存管理",
       products: "商品管理",

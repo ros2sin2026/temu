@@ -2194,3 +2194,28 @@ button.pair .name,
     background: var(--accent);
   }
 }
+
+/* 날짜 칸: 브라우저 언어로 나오는 글자를 감추고 화면 언어로 보여 준다 */
+.datefield {
+  position: relative;
+  display: inline-flex;
+}
+.datefield input::-webkit-datetime-edit,
+.datefield input::-webkit-date-and-time-value {
+  opacity: 0;
+}
+.datefield input {
+  cursor: pointer;
+}
+.datefield > span {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  pointer-events: none;
+  color: var(--fg);
+}
+.datefield > .nodate {
+  color: var(--muted);
+}

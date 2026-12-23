@@ -1,3 +1,4 @@
+import DateInput from "./DateInput.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { PRODUCT_STATUS, PRICE_STATUS } from "./productStatus";
 import { SalesCharts } from "./SalesCharts";
@@ -192,8 +193,8 @@ export function Sales({
             {["from", "to"].map((k, i) => (
               <React.Fragment key={k}>
                 {i > 0 && " ~ "}
-                <input
-                  type="date"
+                <DateInput
+                  L={L}
                   aria-label={k === "from" ? L.salesC.from : L.salesC.to}
                   value={span[k]}
                   min={k === "to" ? span.from : allDays[0]}

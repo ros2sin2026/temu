@@ -5,7 +5,29 @@ const b = await chromium.launch({ channel: "chrome", headless: true });
 try {
   const p = await b.newPage();
   p.on("pageerror", (e) => console.log(e.message));
-  await p.goto("http://127.0.0.1:" + (process.env.PORT || 4318));
+  const app = "http://127.0.0.1:" + (process.env.PORT || 4318);
+  // 로그인 전: 조회만 되고 수집 관리는 보이지 않으며 서버도 막는다
+  await p.goto(app);
+  await p.getByRole("link", { name: "관리자 로그인" }).click();
+  await p.getByLabel("아이디").fill("admin");
+  await p.getByLabel("비밀번호").fill("wrong");
+  await p.getByRole("button", { name: "로그인" }).click();
+  await p.getByText("아이디 또는 비밀번호가 맞지 않습니다.").waitFor();
+  for (const path of ["chrome", "details", "products", "stock", "log"]) {
+    const res = await p.request.post(app + "/api/" + path, {
+      headers: { "X-Temu": "1", Origin: app },
+    });
+    assert.equal(res.status(), 401);
+  }
+  await p.goto(app);
+  await p.waitForSelector(".topbar .account");
+  assert.equal(await p.locator(".collects").count(), 0);
+  await p.goto(app + "/login");
+  await p.getByLabel("아이디").fill("admin");
+  await p.getByLabel("비밀번호").fill(process.env.ADMIN_PASSWORD || "");
+  await p.getByRole("button", { name: "로그인" }).click();
+  await p.waitForSelector(".side .collects");
+  console.log("Login OK");
   await p.waitForSelector(".side .tab", { timeout: 5000 });
   const nav = (name) =>
     name === "수집 관리"

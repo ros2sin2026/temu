@@ -24,6 +24,12 @@ npm run build
 npm start
 ```
 
+## 관리자 로그인
+
+조회는 로그인 없이 되고, **수집 관리**와 파일 올리기는 관리자만 할 수 있습니다. 오른쪽 위 **관리자 로그인**을 누르고 아이디 `admin`으로 로그인하세요. 로그인은 12시간 유지되며 서버를 다시 시작하면 풀립니다.
+
+비밀번호는 프로젝트 폴더의 `.env` 파일에 있는 `ADMIN_PASSWORD`입니다. 새 PC에서는 `.env.example`을 `.env`로 복사해 채우세요. 바꾼 뒤에는 서버를 다시 시작합니다.
+
 ## 발주 목록 수집하기
 
 자동 수집은 우측 상단 **切换店铺** 메뉴의 5개 판매점 중 **半托管** 2개를 제외한 3개를 순서대로 처리합니다. 대상이 3개가 아니면 수집을 중단합니다. 처음 로그인한 판매점이 대상이면 그 판매점을 마지막으로 수집합니다. 진행 중에는 판매점을 직접 바꾸지 마세요.
@@ -150,9 +156,41 @@ npm start
 
 프로젝트 폴더에서 `npm run dev`를 실행하면 프런트엔드 수정 사항을 바로 확인할 수 있습니다. `npm start`와 포트가 같으므로 한 번에 하나만 실행하세요. 수정한 화면을 일반 실행에 반영하려면 서버를 종료하고 `npm run build` 후 `npm start`를 실행하세요.
 
+## Cloudflare에 배포하기
+
+웹에는 **조회 화면**만 올라갑니다. 수집은 Temu에 로그인된 Chrome과 `~/Downloads`가 필요해 관리자 PC의 로컬 앱에서만 됩니다.
+
+모든 화면이 로그인 뒤에 열립니다.
+
+| 아이디 | 할 수 있는 일 |
+| --- | --- |
+| `admin` | 조회, 수집 관리 메뉴, 자료 올리기(`npm run sync`) |
+| `viewer` | 조회만(`VIEWER_PASSWORD`를 정했을 때만 쓸 수 있음) |
+
+### 처음 한 번
+
+```bash
+npx wrangler login
+npm run deploy
+npx wrangler secret put ADMIN_PASSWORD
+npx wrangler secret put VIEWER_PASSWORD
+```
+
+웹은 누구나 주소에 접속할 수 있으니 길고 짐작하기 어려운 비밀번호를 쓰세요. 조회 전용 계정이 필요 없으면 `VIEWER_PASSWORD`는 건너뜁니다. 그다음 `.env`의 `CLOUD_URL`에 배포 주소를, `ADMIN_PASSWORD`에 웹과 같은 관리자 비밀번호를 적습니다.
+
+### 수집한 자료 올리기
+
+로컬 앱에서 수집한 뒤 `npm run sync`를 실행합니다. 웹의 자료를 이 PC의 자료로 바꾸며, 화면에는 1분쯤 뒤에 보일 수 있습니다.
+
+### Git 연결로 배포할 때(Workers Builds)
+
+- Build command: `npm run build`
+- Deploy command: `npx wrangler deploy`
+
 ## 검증
 
+
 - `npm test`로 엑셀과 모의 다운로드를 검사합니다.
-- 서버 실행 후 `node check.mjs`로 React 화면을 검사합니다.
-- `node check-extension.mjs`로 로컬 모의 판매자 페이지와 확장 프로그램을 검사합니다. Playwright Chromium이 필요하며 다른 설치 경로는 CHROMIUM_PATH로 지정합니다.
+- 서버 실행 후 `node --env-file=.env check.mjs`로 React 화면을 검사합니다.
+- `node --env-file=.env check-extension.mjs`로 로컬 모의 판매자 페이지와 확장 프로그램을 검사합니다. Playwright Chromium이 필요하며 다른 설치 경로는 CHROMIUM_PATH로 지정합니다.
 # temu

@@ -73,7 +73,13 @@ try {
     details.push(JSON.parse(r.request().postData()).name);
     return r.fulfill({ json: { rows: 0, saved: false } });
   });
+  const login = await ctx.request.post("http://127.0.0.1:4318/api/login", {
+    headers: { "X-Temu": "1" },
+    data: { id: "admin", password: process.env.ADMIN_PASSWORD || "" },
+  });
+  assert.ok(login.ok(), "ADMIN_PASSWORD를 확인하세요");
   await page.goto("http://127.0.0.1:4318/");
+  await page.locator(".side .collects .nav", { hasText: "발주 수집" }).click();
   await page.getByText(/현재 Chrome · 자동 수집/).waitFor({ timeout: 5000 });
   const popup = ctx.waitForEvent("page", { timeout: 7000 });
   await page
@@ -83,7 +89,9 @@ try {
   await page.getByText(/3개 판매점 수집 완료/).waitFor({ timeout: 40000 });
   assert.deepEqual(saved, ["B", "C", "A"]);
   assert.deepEqual(details, ["B", "C", "A"]);
+  await page.locator(".side .tab").first().click();
   assert.equal(await page.locator("tbody tr").count(), 300);
+  await page.locator(".side .collects .nav", { hasText: "발주 수집" }).click();
   const worker = ctx.serviceWorkers()[0];
   const ids = await worker.evaluate(async () =>
     (await chrome.tabs.query({})).map((t) => t.windowId),

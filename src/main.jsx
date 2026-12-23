@@ -17,8 +17,12 @@ import { normalize, statusKeys, cls, STATUS_ORDER } from "./model";
 import { Charts, counts } from "./Charts";
 import Products from "./Products.jsx";
 import { buildIndex, matchDetail } from "./match";
+import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./style.css";
 
+// 웹(Cloudflare)에서는 조회만 한다. 수집은 관리자 PC의 로컬 앱(127.0.0.1)에서만 된다.
+const CLOUD = location.hostname !== "127.0.0.1";
+const LOCAL_APP = "http://127.0.0.1:4318/";
 const storeOrder = ["zhoucun", "zibo", "fuyuan"];
 const storeName = (id) => (id.startsWith("store:") ? id.slice(6) : null);
 // 사용자가 부르는 계정 번호(예: ZhouCun → 계정1)
@@ -507,6 +511,37 @@ function SalesCollect({ L, sales, connected, busy, names, onCollect }) {
     </>
   );
 }
+async function logout() {
+  await fetch("/api/logout", {
+    method: "POST",
+    headers: { "X-Temu": "1" },
+  }).catch(() => {});
+  location.href = CLOUD ? "/login" : "/";
+}
+function Controls({ lang, setLang, role }) {
+  return (
+    <div className="controls">
+      <div className="lang">
+        {["ko", "zh"].map((l) => (
+          <button key={l} aria-pressed={l === lang} onClick={() => setLang(l)}>
+            {l === "ko" ? "한국어" : "中文"}
+          </button>
+        ))}
+      </div>
+      {role === "admin" || (CLOUD && role) ? (
+        <button className="account" onClick={logout}>
+          {lang === "ko" ? "로그아웃" : "退出登录"}
+        </button>
+      ) : (
+        role && (
+          <a className="account" href="/login">
+            {lang === "ko" ? "관리자 로그인" : "管理员登录"}
+          </a>
+        )
+      )}
+    </div>
+  );
+}
 function Sidebar({
   accounts,
   active,
@@ -516,8 +551,7 @@ function Sidebar({
   L,
   view,
   setView,
-  lang,
-  setLang,
+  collects,
 }) {
   const rows = matching("a");
   // 항목 메뉴는 화살표로만 여닫는다. 항목 전환은 본문 위쪽 탭에서도 할 수 있다.
@@ -611,16 +645,18 @@ function Sidebar({
             {accounts.map(({ id }) => scope(id))}
           </div>
         )}
-        <button
-          className="navhead sep"
-          aria-expanded={collectOpen}
-          onClick={() => setCollectOpen(!collectOpen)}
-        >
-          {L.sections.collectGroup}
-        </button>
-        {collectOpen && (
+        {collects.length > 0 && (
+          <button
+            className="navhead sep"
+            aria-expanded={collectOpen}
+            onClick={() => setCollectOpen(!collectOpen)}
+          >
+            {L.sections.collectGroup}
+          </button>
+        )}
+        {collects.length > 0 && collectOpen && (
           <div className="items collects">
-            {COLLECT.map((key) => (
+            {collects.map((key) => (
               <button
                 key={key}
                 className="nav"
@@ -633,13 +669,6 @@ function Sidebar({
           </div>
         )}
       </nav>
-      <div className="lang">
-        {["ko", "zh"].map((l) => (
-          <button key={l} aria-pressed={l === lang} onClick={() => setLang(l)}>
-            {l === "ko" ? "한국어" : "中文"}
-          </button>
-        ))}
-      </div>
     </aside>
   );
 }
@@ -666,6 +695,16 @@ function App() {
   const [mode, setMode] = useState("download"); // 마지막으로 누른 수집 방식
   const [products, setProducts] = useState({});
   const pending = useRef(null);
+  // 서버가 admin이라고 확인해 줄 때만 수집 관리 메뉴를 보여 준다(서버도 따로 막는다)
+  const [role, setRole] = useState("");
+  const admin = role === "admin";
+  useEffect(() => {
+    fetch("/api/me", { headers: { "X-Temu": "1" } })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((me) => setRole(me.role || "viewer"))
+      .catch(() => setRole("viewer"));
+  }, []);
+  const collects = !admin ? [] : CLOUD ? ["collection"] : COLLECT;
   useEffect(() => {
     function receive(e) {
       if (e.origin !== location.origin || e.source !== window) return;
@@ -1070,7 +1109,7 @@ function App() {
     localStorage.setItem("temu-lang", lang);
   }, [lang]);
   async function upload(files) {
-    if (busy) return;
+    if (busy || CLOUD || !admin) return; // 파일은 관리자가 로컬 앱에서만 올린다
     setError("");
     setMsg("");
     setBusy("upload");
@@ -1212,8 +1251,7 @@ function App() {
           L,
           view,
           setView,
-          lang,
-          setLang,
+          collects,
         }}
       />
       <main className="wrap">
@@ -1228,31 +1266,39 @@ function App() {
             e.target.value = "";
           }}
         />
-        <div className="pagehead">
-          <h2>
-            {COLLECT.includes(view)
-              ? L.sections[view]
-              : (active.length === 1 && aliasOf(L, scopeName)
-                  ? aliasOf(L, scopeName) + " · "
-                  : "") + (scopeName || L.sections[view])}
-          </h2>
-          {!COLLECT.includes(view) && !!cur.length && (
-            <p className="sub">
-              {cur.length === 1
-                ? cur[0].history?.length
-                  ? L.lastAt(
-                      cur[0].history.at(-1).at.slice(0, 16),
-                      cur[0].history.length,
-                    )
-                  : cur[0].file
-                : L.acctN(cur.length) +
-                  (lastAll ? " · " + L.lastAt(lastAll, 0) : "")}{" "}
-              {dates.length > 0 &&
-                " · " + L.created + " " + dates[0] + " ~ " + dates.at(-1)}{" "}
-              · {L.totalN(cur.reduce((n, a) => n + a.raw.length, 0))}
-              {dup > 0 && " · " + L.dup(dup)}
-            </p>
-          )}
+        <div className="topbar">
+          <div className="pagehead">
+            <h2>
+              {COLLECT.includes(view)
+                ? L.sections[view]
+                : (active.length === 1 && aliasOf(L, scopeName)
+                    ? aliasOf(L, scopeName) + " · "
+                    : "") + (scopeName || L.sections[view])}
+            </h2>
+            {!COLLECT.includes(view) && !!cur.length && (
+              <p className="sub">
+                {cur.length === 1
+                  ? cur[0].history?.length
+                    ? L.lastAt(
+                        cur[0].history.at(-1).at.slice(0, 16),
+                        cur[0].history.length,
+                      )
+                    : cur[0].file
+                  : L.acctN(cur.length) +
+                    (lastAll ? " · " + L.lastAt(lastAll, 0) : "")}{" "}
+                {dates.length > 0 &&
+                  " · " +
+                    L.created +
+                    " " +
+                    dates[0] +
+                    " ~ " +
+                    dates.at(-1)}{" "}
+                · {L.totalN(cur.reduce((n, a) => n + a.raw.length, 0))}
+                {dup > 0 && " · " + L.dup(dup)}
+              </p>
+            )}
+          </div>
+          <Controls {...{ lang, setLang, role }} />
         </div>
         {!COLLECT.includes(view) && (
           <div className="vtabs" role="tablist" aria-label={scopeName}>
@@ -1285,10 +1331,30 @@ function App() {
         )}
         {view === "collection" ? (
           <>
-            <section className={"drop " + (over ? "over" : "")}>
-              {/* 수집 방식 3가지: 엑셀만 / + 목록 화면 SKC / + 包裹详情 SKU */}
-              {["download", "skc", "sku", "skcOnly", "skuOnly", "pkgOnly"].map(
-                (m) => (
+            {CLOUD ? (
+              <section className="drop">
+                <a className="pick" href={LOCAL_APP}>
+                  {ko
+                    ? "수집 앱 열기(관리자 PC)"
+                    : "打开采集应用（管理员电脑）"}
+                </a>
+                <span className="hint">
+                  {ko
+                    ? "수집은 관리자 PC에서 npm start로 실행한 앱에서 합니다. 수집한 뒤 npm run sync를 실행하면 이 화면에 반영됩니다."
+                    : "请在管理员电脑上用 npm start 启动的应用中采集，然后运行 npm run sync 更新此页面。"}
+                </span>
+              </section>
+            ) : (
+              <section className={"drop " + (over ? "over" : "")}>
+                {/* 수집 방식 3가지: 엑셀만 / + 목록 화면 SKC / + 包裹详情 SKU */}
+                {[
+                  "download",
+                  "skc",
+                  "sku",
+                  "skcOnly",
+                  "skuOnly",
+                  "pkgOnly",
+                ].map((m) => (
                   <button
                     key={m}
                     className={"pick" + (m === "download" ? "" : " secondary")}
@@ -1309,53 +1375,53 @@ function App() {
                         : "采集中…"
                       : L.collectBtn[m]}
                   </button>
-                ),
-              )}
-              <button
-                className="pick secondary"
-                disabled={!!busy}
-                onClick={() => input.current.click()}
-              >
-                {L.pick}
-              </button>
-              <span className="hint" role="status">
-                {connected
-                  ? ko
-                    ? "현재 Chrome · 자동 수집"
-                    : "当前 Chrome · 自动采集"
-                  : ko
-                    ? "Mac Chrome · 수동 내보내기"
-                    : "本机 Chrome · 手动导出"}
-                {" · "}
-                {busy === "collect" ? (
-                  connected ? (
-                    msg
-                  ) : (
-                    <>
-                      <a
-                        href="https://seller.kuajingmaihuo.com/main/order-manager/shipping-list"
-                        target="_blank"
-                        rel="noopener"
-                      >
-                        {ko ? "발송서 목록" : "发货单列表"}
-                      </a>
-                      {ko
-                        ? "에서 全部 → 导出列表数据 → 确认을 누르세요. 2분간 다운로드를 기다립니다."
-                        : "中点击 全部 → 导出列表数据 → 确认，等待下载 2 分钟。"}
-                    </>
-                  )
-                ) : (
-                  msg ||
-                  (connected
+                ))}
+                <button
+                  className="pick secondary"
+                  disabled={!!busy}
+                  onClick={() => input.current.click()}
+                >
+                  {L.pick}
+                </button>
+                <span className="hint" role="status">
+                  {connected
                     ? ko
-                      ? "半托管 제외 3개 판매점에서 각각 최신 100건까지 수집합니다."
-                      : "排除半托管，采集 3 家店铺各最多 100 条。"
+                      ? "현재 Chrome · 자동 수집"
+                      : "当前 Chrome · 自动采集"
                     : ko
-                      ? "수집을 누르면 이 Mac의 Chrome(평소 로그인한 프로필)에서 판매자 센터가 열립니다. 자동 수집은 확장 프로그램을 연결하세요."
-                      : "点击采集会在本机 Chrome（常用登录的配置文件）中打开卖家中心。自动采集需连接扩展程序。")
-                )}
-              </span>
-            </section>
+                      ? "Mac Chrome · 수동 내보내기"
+                      : "本机 Chrome · 手动导出"}
+                  {" · "}
+                  {busy === "collect" ? (
+                    connected ? (
+                      msg
+                    ) : (
+                      <>
+                        <a
+                          href="https://seller.kuajingmaihuo.com/main/order-manager/shipping-list"
+                          target="_blank"
+                          rel="noopener"
+                        >
+                          {ko ? "발송서 목록" : "发货单列表"}
+                        </a>
+                        {ko
+                          ? "에서 全部 → 导出列表数据 → 确认을 누르세요. 2분간 다운로드를 기다립니다."
+                          : "中点击 全部 → 导出列表数据 → 确认，等待下载 2 分钟。"}
+                      </>
+                    )
+                  ) : (
+                    msg ||
+                    (connected
+                      ? ko
+                        ? "半托管 제외 3개 판매점에서 각각 최신 100건까지 수집합니다."
+                        : "排除半托管，采集 3 家店铺各最多 100 条。"
+                      : ko
+                        ? "수집을 누르면 이 Mac의 Chrome(평소 로그인한 프로필)에서 판매자 센터가 열립니다. 자동 수집은 확장 프로그램을 연결하세요."
+                        : "点击采集会在本机 Chrome（常用登录的配置文件）中打开卖家中心。自动采集需连接扩展程序。")
+                  )}
+                </span>
+              </section>
+            )}
             <section className="acctlist">
               <h3>{L.thA}</h3>
               {!accounts.length && <p className="dim">{L.noLoaded}</p>}
@@ -1444,10 +1510,12 @@ function App() {
               )}
               <p className="dim histnote">{L.hist.note}</p>
             </section>
-            <ul className="notes">
-              <li>{L.hint}</li>
-              <li>{L.note6}</li>
-            </ul>
+            {!CLOUD && (
+              <ul className="notes">
+                <li>{L.hint}</li>
+                <li>{L.note6}</li>
+              </ul>
+            )}
           </>
         ) : view === "collectGoods" ? (
           <GoodsCollect
@@ -1494,11 +1562,13 @@ function App() {
         ) : !accounts.length ? (
           <section className="coming-soon">
             <h2>{L.noLoaded}</h2>
-            <p>
-              <button className="pick" onClick={() => setView("collection")}>
-                {L.sections.collection}
-              </button>
-            </p>
+            {admin && (
+              <p>
+                <button className="pick" onClick={() => setView("collection")}>
+                  {L.sections.collection}
+                </button>
+              </p>
+            )}
           </section>
         ) : view === "orders" ? (
           <>
@@ -1582,6 +1652,7 @@ function App() {
               collectGoods(storeName(target) ? [storeName(target)] : [])
             }
             connected={connected}
+            readOnly={CLOUD || !admin}
             busy={busy}
           />
         ) : view === "inventory" ? (
@@ -1590,7 +1661,7 @@ function App() {
             alias={(name) => aliasOf(L, name)}
             stores={scopeIds.map((id) => storeName(id)).filter(Boolean)}
             multi={scopeIds.length > 1}
-            onCollect={() => setView("collectStock")}
+            onCollect={CLOUD || !admin ? null : () => setView("collectStock")}
           />
         ) : view === "sales" ? (
           <Sales
@@ -1599,7 +1670,7 @@ function App() {
             ids={scopeIds.filter((id) => storeName(id))}
             stores={scopeIds.map((id) => storeName(id)).filter(Boolean)}
             multi={scopeIds.length > 1}
-            onCollect={() => setView("collectSales")}
+            onCollect={CLOUD || !admin ? null : () => setView("collectSales")}
           />
         ) : (
           <section className="coming-soon">

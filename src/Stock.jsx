@@ -162,10 +162,14 @@ export function Stock({
     return (
       <section className="prodempty">
         <p>{S.none}</p>
-        <p className="dim">{S.how}</p>
-        <button className="pick" onClick={onCollect}>
-          {S.go}
-        </button>
+        {onCollect && (
+          <>
+            <p className="dim">{S.how}</p>
+            <button className="pick" onClick={onCollect}>
+              {S.go}
+            </button>
+          </>
+        )}
       </section>
     );
   const shown = METRICS.filter((k) => rows.some((r) => r[k] != null));

@@ -52,6 +52,7 @@ export default function Products({
   onUpload,
   onCollect,
   connected,
+  readOnly,
   busy,
 }) {
   const P = L.prod;
@@ -138,7 +139,7 @@ export default function Products({
       return next;
     });
   // 3개 판매점 상품 목록에서 下载查询结果로 자동 수집
-  const collect = (
+  const collect = !readOnly && (
     <button
       className="pick"
       disabled={!connected || !!busy}
@@ -148,7 +149,7 @@ export default function Products({
       {busy === "goods" ? P.collecting : target ? P.collectOne : P.collectAll}
     </button>
   );
-  const pick = (
+  const pick = !readOnly && (
     <>
       {collect}
       <input
@@ -175,7 +176,7 @@ export default function Products({
     return (
       <section className="prodempty">
         <p>{target ? P.none(target) : P.noneAll}</p>
-        <p className="dim">{P.how}</p>
+        {!readOnly && <p className="dim">{P.how}</p>}
         {target ? pick : collect}
       </section>
     );

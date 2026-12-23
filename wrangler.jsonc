@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "temu-shipping",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  // 화면 파일도 로그인한 뒤에만 보이도록 모든 요청이 Worker를 먼저 거친다
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  // id가 없으면 첫 배포 때 wrangler가 저장소를 만들어 연결한다
+  "kv_namespaces": [{ "binding": "DATA" }],
+  // 비밀번호 대입을 막는다: 접속 주소마다 1분에 10번까지
+  "ratelimits": [
+    {
+      "name": "LOGIN_LIMIT",
+      "namespace_id": "4318",
+      "simple": { "limit": 10, "period": 60 }
+    }
+  ]
+}

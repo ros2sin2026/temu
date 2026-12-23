@@ -13,7 +13,8 @@ import {
 } from "node:fs/promises";
 import { parseExcel } from "./src/workbook.js";
 import { parseProducts, isProductSheet } from "./src/productSheet.js";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { LOGIN_PAGE } from "./worker/login.js";
 import { readSales, parseSales } from "./src/salesSheet.js";
 import { parseStock } from "./src/stockSheet.js";
 import { verifyStore } from "./src/verify.js";
@@ -43,6 +44,50 @@ const vite =
     }),
   ));
 let busy = false;
+// 관리자 로그인: 조회는 누구나, 수집과 저장은 admin만. 서버를 끄면 로그인도 풀린다.
+const SESSION_HOURS = 12;
+const sessions = new Map(); // 토큰 -> 만료 시각
+let failures = []; // 최근 1분간 로그인 실패 시각
+const sessionOf = (req) =>
+  /(?:^|;\s*)temu_session=([0-9a-f]{64})(?:;|$)/.exec(
+    req.headers.cookie || "",
+  )?.[1];
+const isAdmin = (req) => (sessions.get(sessionOf(req)) || 0) > Date.now();
+const sessionCookie = (value, age) =>
+  "temu_session=" +
+  value +
+  "; Path=/; Max-Age=" +
+  age +
+  "; HttpOnly; SameSite=Strict";
+async function login(req, res, reply) {
+  const wanted = process.env.ADMIN_PASSWORD;
+  if (!wanted) return reply(503, {});
+  failures = failures.filter((t) => t > Date.now() - 60000);
+  if (failures.length >= 10) return reply(429, {});
+  let text = "";
+  for await (const chunk of req) {
+    text += chunk;
+    if (text.length > 2000) return reply(400, {});
+  }
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return reply(400, {});
+  }
+  const digest = (v) => createHash("sha256").update(String(v)).digest();
+  if (
+    body?.id !== "admin" ||
+    !timingSafeEqual(digest(body.password), digest(wanted))
+  ) {
+    failures.push(Date.now());
+    return reply(401, {});
+  }
+  const token = randomBytes(32).toString("hex");
+  sessions.set(token, Date.now() + SESSION_HOURS * 3600000);
+  res.setHeader("Set-Cookie", sessionCookie(token, SESSION_HOURS * 3600));
+  return reply(200, { role: "admin" });
+}
 // 터미널 진행 표시: [12:30:01] 메시지 (한국 시간)
 const log = (...parts) =>
   console.log(
@@ -710,6 +755,18 @@ const server = createServer(async (req, res) => {
         (req.headers.origin && req.headers.origin !== origin)
       )
         return reply(403, {});
+      if (path === "/api/me" && req.method === "GET")
+        return reply(200, { role: isAdmin(req) ? "admin" : "viewer" });
+      if (path === "/api/login" && req.method === "POST")
+        return await login(req, res, reply);
+      if (path === "/api/logout" && req.method === "POST") {
+        sessions.delete(sessionOf(req));
+        res.setHeader("Set-Cookie", sessionCookie("", 0));
+        return reply(200, {});
+      }
+      // 조회(GET) 말고는 모두 수집·저장이므로 관리자만 할 수 있다
+      if (req.method !== "GET" && !isAdmin(req))
+        return reply(401, { error: "login" });
       if (path === "/api/latest" && req.method === "GET")
         return reply(200, await latest());
       if (
@@ -863,9 +920,17 @@ const server = createServer(async (req, res) => {
       res.writeHead(302, { Location: "/" });
       return res.end();
     }
+    if (path === "/login") {
+      res.writeHead(isAdmin(req) ? 302 : 200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        ...(isAdmin(req) ? { Location: "/" } : {}),
+      });
+      return res.end(isAdmin(req) ? "" : LOGIN_PAGE);
+    }
     if (vite) return vite.middlewares(req, res);
     const asset = path === "/" ? "/index.html" : path;
-    if (!/^\/(index\.html|assets\/[\w-]+\.(js|css))$/.test(asset))
+    if (!/^\/(index\.html|assets\/[\w.-]+\.(js|css|woff2))$/.test(asset))
       return reply(404, {});
     const body = await readFile("dist" + asset);
     res.setHeader(
@@ -874,7 +939,9 @@ const server = createServer(async (req, res) => {
         ? "text/javascript"
         : asset.endsWith(".css")
           ? "text/css"
-          : "text/html; charset=utf-8",
+          : asset.endsWith(".woff2")
+            ? "font/woff2"
+            : "text/html; charset=utf-8",
     );
     res.end(body);
   } catch (e) {

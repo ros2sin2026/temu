@@ -153,10 +153,14 @@ export function Sales({
     return (
       <section className="prodempty">
         <p>{picked.some((p) => p.empty) ? S.onlyEmpty : S.none}</p>
-        <p className="dim">{S.how}</p>
-        <button className="pick" onClick={onCollect}>
-          {S.go}
-        </button>
+        {onCollect && (
+          <>
+            <p className="dim">{S.how}</p>
+            <button className="pick" onClick={onCollect}>
+              {S.go}
+            </button>
+          </>
+        )}
       </section>
     );
   return (
@@ -207,7 +211,7 @@ export function Sales({
             )}
           </span>
         )}
-        {!allDays.length && (
+        {!allDays.length && onCollect && (
           <span className="dim">
             {S.noDaily}{" "}
             <button className="linkbtn" onClick={onCollect}>

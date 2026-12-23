@@ -3,3 +3,7 @@ dist/
 *.xlsx
 *.normalized.json
 collections/
+
+.env
+.dev.vars
+.wrangler/

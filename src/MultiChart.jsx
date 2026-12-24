@@ -25,6 +25,7 @@ function arc(from, to, R = 70, r = 44) {
 
 // 여러 지표를 한 도표에서 본다: 가로 막대 · 수직 막대 · 원형. 단위가 달라 축은 지표마다 따로 쓴다.
 // metrics: [{key, label, show(값), asc: 적은 순, pie: false면 원형에서 뺌(더할 수 없는 값)}]
+// toneOf(행): 가로 막대의 색(재고 상황 등). 다른 모양에서는 이름 옆 점으로만 표시한다
 // extra: 가로 막대 오른쪽 끝의 참고 값 {label, text(행)}
 export function MultiChart({
   S,
@@ -39,6 +40,8 @@ export function MultiChart({
   extra,
   onPick,
   blocked,
+  toneOf,
+  toneLegend,
 }) {
   const [chosen, setBy] = useState(initial || metrics[0].key);
   const [kind, setKind] = useState("bar");
@@ -175,6 +178,7 @@ export function MultiChart({
           </div>
         </div>
       </div>
+      {ready && toneLegend}
       {ready && kind === "col" && (
         <div className="legend">
           {metrics.map((m) => (
@@ -223,6 +227,7 @@ export function MultiChart({
                       style={{
                         width: ((r[m.key] || 0) / max[m.key]) * 100 + "%",
                         minWidth: r[m.key] > 0 ? 2 : 0,
+                        background: toneOf?.(r),
                       }}
                     />
                   </span>
@@ -268,7 +273,12 @@ export function MultiChart({
                     </span>
                   ))}
                 </span>
-                <span className="cname">{nameOf(r)}</span>
+                <span className="cname">
+                  {toneOf && (
+                    <i className="tone" style={{ background: toneOf(r) }} />
+                  )}
+                  {nameOf(r)}
+                </span>
               </button>
             ))}
           </div>

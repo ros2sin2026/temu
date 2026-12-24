@@ -1,13 +1,31 @@
 import React, { useEffect, useRef, useState } from "react";
 import { addUp, eachDay } from "./salesDays";
+import { tipProps } from "./tip";
 
 const int = (n) => (n || 0).toLocaleString("ko-KR");
 
-// 날짜별 매출 막대. stores: [{name, label, days: Map(날짜 -> 파일)}]
-export function DayBars({ S, L, stores, range, setRange, money, cur }) {
+// 날짜별 매출: 단위가 다른 지표를 한 축에 겹치지 않고 도표를 하나씩 나란히 둔다.
+// stores: [{name, label, days: Map(날짜 -> 파일)}]
+export function DayBars(props) {
+  const { S, stores } = props;
+  const got = [...new Set(stores.flatMap((s) => [...s.days.keys()]))];
+  const part = got.some((d) => stores.some((s) => !s.days.has(d)));
+  return (
+    <section className="panel daybars">
+      <h2>{S.dayCharts}</h2>
+      <p className="cap">{S.dayCap}</p>
+      <div className="daygrid">
+        {["amount", "qty", "uv", "payUv"].map((by) => (
+          <DayPlot key={by} by={by} {...props} />
+        ))}
+      </div>
+      {part && <p className="cap">{S.partNote}</p>}
+    </section>
+  );
+}
+function DayPlot({ by, S, L, stores, range, setRange, money, cur }) {
   const ref = useRef(null);
-  const [width, setWidth] = useState(900);
-  const [by, setBy] = useState("amount");
+  const [width, setWidth] = useState(500);
   useEffect(() => {
     const ob = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
     ob.observe(ref.current);
@@ -40,20 +58,13 @@ export function DayBars({ S, L, stores, range, setRange, money, cur }) {
   const one = range && range.from === range.to ? range.from : "";
   const inside = (d) => !range || (d >= range.from && d <= range.to);
   return (
-    <section className="panel daybars">
-      <div className="pdhead">
-        <div>
-          <h2>{S.dayTitle(S[by])}</h2>
-          <p className="cap">{S.dayCap}</p>
-        </div>
-        <div className="seg" role="group" aria-label={S.chartBy}>
-          {["amount", "qty", "uv"].map((k) => (
-            <button key={k} aria-pressed={by === k} onClick={() => setBy(k)}>
-              {S[k]}
-            </button>
-          ))}
-        </div>
-      </div>
+    <div className="dayplot">
+      <h3>
+        {S[by]}{" "}
+        <span className="mono dim">
+          {show(data.reduce((n, x) => n + (inside(x.d) ? x.v : 0), 0))}
+        </span>
+      </h3>
       <div>
         <div className="dplot wide" ref={ref} aria-label={S.dayTitle(S[by])}>
           {Array.from({ length: Math.round(top / step) + 1 }, (_, i) => (
@@ -83,7 +94,7 @@ export function DayBars({ S, L, stores, range, setRange, money, cur }) {
                   className={"dcol" + (inside(x.d) ? "" : " off")}
                   disabled={x.none}
                   aria-pressed={one === x.d}
-                  title={tip}
+                  {...tipProps(tip)}
                   aria-label={tip}
                   onClick={() =>
                     setRange(one === x.d ? null : { from: x.d, to: x.d })
@@ -95,7 +106,7 @@ export function DayBars({ S, L, stores, range, setRange, money, cur }) {
                       style={{ height: (x.v / top) * 100 + "%" }}
                     />
                   )}
-                  {!x.none && width / days.length >= 62 && (
+                  {!x.none && width / days.length >= 56 && (
                     <span className="tot">
                       {by === "amount" ? int(Math.round(x.v)) : int(x.v)}
                     </span>
@@ -110,12 +121,12 @@ export function DayBars({ S, L, stores, range, setRange, money, cur }) {
             <span key={x.d} className={one === x.d ? "on" : ""}>
               {i % every
                 ? ""
-                : x.d.slice(5).replace("-", "/") + (x.part ? "*" : "")}
+                : x.d.slice(5).replace("-", "/") +
+                  (x.part && !x.none ? "*" : "")}
             </span>
           ))}
         </div>
-        {data.some((x) => x.part) && <p className="cap">{S.partNote}</p>}
       </div>
-    </section>
+    </div>
   );
 }

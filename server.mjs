@@ -17,6 +17,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { LOGIN_PAGE } from "./worker/login.js";
 import { upload } from "./upload.mjs";
 import { readSales, parseSales } from "./src/salesSheet.js";
+import { sameData } from "./src/salesDays.js";
 import { parseStock } from "./src/stockSheet.js";
 import { verifyStore } from "./src/verify.js";
 import { parseDetail } from "./src/details.js";
@@ -596,14 +597,10 @@ async function watchSales(res, name, shopSeen, period) {
         const tag = period.replace(/[^\d~-]/g, "").slice(0, 30);
         // 다른 기간 자료와 내용이 똑같으면 기간이 바뀌지 않은 채 받은 것이다
         const items = parseSales(bytes).items;
-        if (items.length >= 3) {
-          const same = ((await sales())[name] || []).find(
-            (f) =>
-              f.period !== tag &&
-              JSON.stringify(f.items) === JSON.stringify(items),
-          );
-          if (same) throw Error("salesSame · " + same.period);
-        }
+        const same = ((await sales())[name] || []).find(
+          (f) => f.period !== tag && sameData(items, f.items),
+        );
+        if (same) throw Error("salesSame · " + same.period);
         const file = name + "__" + stamp() + (tag ? "__" + tag : "") + ".xlsx";
         await writeFile(join(salesFolder, file), bytes, { mode: 0o600 });
         log("  저장 ·", file);

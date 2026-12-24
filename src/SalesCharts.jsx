@@ -4,7 +4,17 @@ import { tipProps } from "./tip";
 const int = (n) => (n || 0).toLocaleString("ko-KR");
 const rate = (a, b) => (b ? ((a / b) * 100).toFixed(2) + "%" : "–");
 
-export function Bar({ name, value, max, text, tip, onClick, pressed, rest }) {
+export function Bar({
+  name,
+  value,
+  max,
+  text,
+  tip,
+  onClick,
+  pressed,
+  rest,
+  color,
+}) {
   const Tag = onClick ? "button" : "div";
   return (
     <Tag
@@ -21,6 +31,7 @@ export function Bar({ name, value, max, text, tip, onClick, pressed, rest }) {
           style={{
             width: (value / max) * 100 + "%",
             minWidth: value > 0 ? 2 : 0,
+            background: color,
           }}
         />
       </span>

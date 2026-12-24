@@ -93,3 +93,94 @@ test("날짜별 매출: 하루짜리 파일만 쓰고, 합칠 때 비율은 다�
     "2026-12-01",
   ]);
 });
+
+test("날짜별 표: 빠진 날은 미수집, 합계는 고른 기간만, 당일에 받은 날은 다시 받는다", async () => {
+  const { dailyFiles, dayTotals, doneDays } = await import(
+    "./src/salesDays.js"
+  );
+  const f = (d, at, amount) => ({
+    file: `A__${at}-101010101__${d}~${d}.xlsx`,
+    period: d + "~" + d,
+    rows: 1,
+    items: [{ spu: "1", amount, qty: 1, uv: 100, clickUv: 10, payUv: 2 }],
+  });
+  const a = [
+    f("2026-12-20", "2026-12-24", 10),
+    f("2026-12-22", "2026-12-22", 30),
+  ];
+  const stores = [
+    { days: dailyFiles(a) },
+    { days: dailyFiles([f("2026-12-20", "2026-12-24", 5)]) },
+  ];
+  const all = dayTotals(stores);
+  assert.deepEqual(
+    all.days.map((x) => [x.d, x.got, x.amount]),
+    [
+      ["2026-12-20", 2, 15],
+      ["2026-12-21", 0, 0],
+      ["2026-12-22", 1, 30],
+    ],
+  );
+  assert.deepEqual(
+    [all.total.got, all.total.amount, all.total.cvr],
+    [2, 45, 0.02],
+  );
+  const one = { from: "2026-12-22", to: "2026-12-22" };
+  assert.equal(dayTotals(stores, one).total.amount, 30);
+  assert.deepEqual(doneDays(a), ["2026-12-20"]);
+});
+
+test("재고 상황: 3일 이하·재고 0은 긴급, 7일 초과는 양호, 나머지는 기타", async () => {
+  const { stockState } = await import("./src/stockSheet.js");
+  assert.deepEqual(
+    [
+      [5, 0.92],
+      [5, 3],
+      [0, null],
+      [0, 30],
+      [5, 3.38],
+      [5, 7],
+      [5, 7.1],
+      [5, null],
+    ].map(([stock, days]) => stockState({ stock, days })),
+    ["urgent", "urgent", "urgent", "urgent", "other", "other", "good", "other"],
+  );
+});
+
+test("빠진 날짜: 받은 날과 0건으로 확인된 날은 빼고, 당일에 받은 날은 넣는다", async () => {
+  const { missingDays } = await import("./src/salesDays.js");
+  const f = (d, at) => ({
+    file: `A__${at}-101010101__${d}~${d}.xlsx`,
+    period: d + "~" + d,
+    rows: 1,
+    items: [],
+  });
+  assert.deepEqual(
+    missingDays(
+      [f("2026-12-20", "2026-12-24"), f("2026-12-22", "2026-12-22")],
+      "2026-12-20",
+      "2026-12-23",
+      ["2026-12-21"],
+    ),
+    ["2026-12-22", "2026-12-23"],
+  );
+});
+
+test("전날 값이 섞인 파일은 새 상품이 몇 개 늘어도 같은 자료로 본다", async () => {
+  const { sameData } = await import("./src/salesDays.js");
+  const x = (spu, uv, amount = 0) => ({
+    spu,
+    uv,
+    amount,
+    qty: 0,
+    clickUv: 1,
+    payUv: 0,
+  });
+  const day1 = [x("1", 100, 5), x("2", 80), x("3", 60), x("4", 3)];
+  assert.equal(sameData([...day1, x("5", 40)], day1), true);
+  assert.equal(
+    sameData([x("1", 90, 5), x("2", 80), x("3", 61), x("4", 3)], day1),
+    false,
+  );
+  assert.equal(sameData([x("4", 3)], day1), false);
+});

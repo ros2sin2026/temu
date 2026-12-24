@@ -313,6 +313,7 @@ export async function collectSales(
       days: 0,
       skipped: all.length - days.length,
       empty: 0,
+      emptyDays: [],
     };
     const failed = [];
     let open = false; // 이 판매점의 마케팅 데이터 화면이 이미 열려 있는지
@@ -322,8 +323,10 @@ export async function collectSales(
       try {
         const got = await one(name, { preset: "", start: d, end: d }, open);
         open = true;
-        if (got.none) out.empty++;
-        else {
+        if (got.none) {
+          out.empty++;
+          out.emptyDays.push(d);
+        } else {
           out.days++;
           out.rows += got.rows;
         }
@@ -375,8 +378,8 @@ export async function collectSales(
       throw Error("agentStore · " + ag.current);
     if (!info.ready) throw Error("salesButton");
     if (!("verified" in info)) throw Error("salesExtOld");
-    // 직접 넣은 기간은 화면에 그대로 들어갔을 때만 받는다(다른 기간 자료가 그 날짜로 저장되는 것을 막음)
-    if (!period.preset && !info.verified) {
+    // 고른 기간이 화면에 그대로 들어갔을 때만 받는다(다른 기간 자료가 그 날짜로 저장되는 것을 막음)
+    if (!info.verified) {
       note(
         "  화면 기간 " +
           (info.dates.join(" ~ ") || "못 찾음") +
@@ -389,11 +392,7 @@ export async function collectSales(
       );
       throw Error("salesDates");
     }
-    // 빠른 선택(近7天 등)은 화면에 나온 실제 기간으로 기록한다
-    const label =
-      info.dates.length >= 2
-        ? info.dates[0] + "~" + info.dates[1]
-        : period.start + "~" + period.end;
+    const label = period.start + "~" + period.end;
     if (info.total === "0") {
       note("  이 기간에는 자료가 없음(0건)");
       if (again || period.start === period.end)

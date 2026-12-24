@@ -37,3 +37,11 @@ export function parseStock({ head = [], rows = [] }) {
   });
   return { head, cols, items };
 }
+// 재고 상황: 판매 가능 일수로 나눈다. 긴급 3일 이하(또는 재고 0) · 양호 7일 초과 · 기타 그 사이나 일수 없음
+export const STATES = ["urgent", "other", "good"];
+export const stockState = (r) =>
+  r.stock === 0 || (r.days != null && r.days <= 3)
+    ? "urgent"
+    : r.days > 7
+      ? "good"
+      : "other";

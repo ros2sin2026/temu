@@ -9,7 +9,7 @@ import {
 } from "./stores";
 import { Stock, StockCollect } from "./Stock";
 import { DateRange, OrderDays, inRange } from "./OrderDays";
-import { dailyFiles } from "./salesDays";
+import { dailyFiles, doneDays, missingDays } from "./salesDays";
 import { Sales } from "./Sales";
 import React, { useState, useMemo, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -243,9 +243,13 @@ function GoodsCollect({
   busy,
   names,
   onCollect,
+  onUpload,
+  canUpload,
   onOpen,
 }) {
   const P = L.prod;
+  const input = useRef();
+  const [into, setInto] = useState(""); // 엑셀을 올릴 판매점
   // 고른 판매점만 수집한다(처음에는 모두 선택)
   const [picked, setPicked] = useState(null);
   const chosen = picked ?? names;
@@ -332,6 +336,18 @@ function GoodsCollect({
                       onClick={() => onCollect([name])}
                     >
                       {P.collectOne}
+                    </button>{" "}
+                    <button
+                      className="pick secondary small"
+                      disabled={!canUpload || !!busy}
+                      title={canUpload ? P.uploadHint : L.bridge.needed}
+                      aria-label={name + " · " + P.upload}
+                      onClick={() => {
+                        setInto(name);
+                        input.current.click();
+                      }}
+                    >
+                      {P.upload}
                     </button>
                   </td>
                 </tr>
@@ -340,6 +356,16 @@ function GoodsCollect({
           </tbody>
         </table>
       </div>
+      <input
+        hidden
+        ref={input}
+        type="file"
+        accept=".xlsx"
+        onChange={(e) => {
+          if (e.target.files[0]) onUpload(e.target.files[0], into);
+          e.target.value = "";
+        }}
+      />
       <ul className="notes">
         {L.goodsNotes.map((n) => (
           <li key={n}>{n}</li>
@@ -351,15 +377,36 @@ function GoodsCollect({
 // 매출 수집: 기간을 고르고 판매점별로 마케팅 데이터를 받는다
 const ymd = (d) =>
   new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 10);
+// 0건으로 확인된 날짜(판매점별). 저장할 파일이 없어 이 브라우저에만 기억한다
+function emptyDays() {
+  try {
+    return JSON.parse(localStorage.getItem("temu-empty-days")) || {};
+  } catch {
+    return {};
+  }
+}
+function rememberEmpty(results) {
+  const today = ymd(new Date());
+  const all = emptyDays();
+  for (const r of results)
+    if (r.emptyDays?.length)
+      all[r.name] = [
+        ...new Set([
+          ...(all[r.name] || []),
+          ...r.emptyDays.filter((d) => d < today),
+        ]),
+      ];
+  localStorage.setItem("temu-empty-days", JSON.stringify(all));
+}
 function SalesCollect({ L, sales, connected, busy, names, onCollect }) {
   const S = L.salesC;
   const [picked, setPicked] = useState(null);
   const chosen = picked ?? names;
-  const [preset, setPreset] = useState("7");
+  const [preset, setPreset] = useState(""); // 처음부터 날짜를 직접 고른다
   const today = ymd(new Date());
   const ago = (n) => ymd(new Date(Date.now() - n * 86400000));
   const [range, setRange] = useState({ start: ago(7), end: ago(1) });
-  const [daily, setDaily] = useState(false); // 하루씩 나눠 수집
+  const [daily, setDaily] = useState(true); // 하루씩 나눠 수집(매출 분석은 이 자료만 쓴다)
   const period = {
     daily,
     ...(preset === ""
@@ -369,6 +416,19 @@ function SalesCollect({ L, sales, connected, busy, names, onCollect }) {
   const length =
     (Date.parse(period.end) - Date.parse(period.start)) / 86400000 + 1;
   const off = !connected || !!busy || !(length >= 1) || (daily && length > 31);
+  // 빠진 날짜: 날짜별로 처음 받은 날(없으면 고른 시작일)부터 어제까지, 최대 31일
+  const firstDay = names
+    .flatMap((n) => [...dailyFiles(sales[n]).keys()])
+    .sort()[0];
+  const since = [firstDay || period.start, ago(31)].sort().at(-1);
+  const empties = emptyDays();
+  const gaps = names
+    .map((name) => ({
+      name,
+      days: missingDays(sales[name], since, ago(1), empties[name]),
+    }))
+    .filter((g) => g.days.length);
+  const gapDays = [...new Set(gaps.flatMap((g) => g.days))].sort();
   const flip = (name) =>
     setPicked(
       chosen.includes(name)
@@ -379,7 +439,7 @@ function SalesCollect({ L, sales, connected, busy, names, onCollect }) {
     <>
       <section className="drop salesbar">
         <div className="seg" role="group" aria-label={S.period}>
-          {["7", "30", ""].map((p) => (
+          {["", "7", "30"].map((p) => (
             <button
               key={p}
               aria-pressed={preset === p}
@@ -432,10 +492,52 @@ function SalesCollect({ L, sales, connected, busy, names, onCollect }) {
               ? S.collectAll
               : S.collectSome(chosen.length)}
         </button>
-        {daily && (
-          <p className="dim">
-            {length > 31 ? S.dailyMax : S.dailyInfo(length * chosen.length)}
-          </p>
+        <p className="dim dailynote">
+          {!daily
+            ? S.totalInfo
+            : length > 31
+              ? S.dailyMax
+              : S.dailyInfo(length * chosen.length)}
+        </p>
+      </section>
+      <section className="drop salesbar gapbar">
+        {gapDays.length ? (
+          <>
+            <span>
+              <b>{S.gapTitle(gapDays.length)}</b>{" "}
+              <span className="dim">
+                {since} ~ {ago(1)} ·{" "}
+                {gaps
+                  .map(
+                    (g) =>
+                      (aliasOf(L, g.name) || g.name) +
+                      " " +
+                      S.gapN(g.days.length),
+                  )
+                  .join(" · ")}
+              </span>
+            </span>
+            <button
+              className="pick"
+              disabled={!connected || !!busy}
+              title={connected ? undefined : L.prod.collectNeedsExt}
+              onClick={() =>
+                onCollect(
+                  gaps.map((g) => g.name),
+                  {
+                    preset: "",
+                    daily: true,
+                    start: gapDays[0],
+                    end: gapDays.at(-1),
+                  },
+                )
+              }
+            >
+              {S.gapGo(gaps.reduce((n, g) => n + g.days.length, 0))}
+            </button>
+          </>
+        ) : (
+          <span className="dim">{S.gapNone(since, ago(1))}</span>
         )}
       </section>
       <div className="tablebox">
@@ -985,7 +1087,7 @@ function App() {
             ? "수집 중단. 로그인과 계정 전환 메뉴를 확인하세요. 완료한 자료는 유지됩니다."
             : "采集停止，请检查登录和切换店铺菜单。已保存成功的数据。") +
           " (" +
-          e.message +
+          (L.orderErrors[e.message] || e.message) +
           ")",
       );
     }
@@ -1156,13 +1258,14 @@ function App() {
             },
             only,
             period,
-            (name) => [...dailyFiles(sales[name]).keys()],
+            (name) => doneDays(sales[name]),
           );
         },
       );
       await loadSales(local);
       const ok = results.filter((r) => !r.error);
       const bad = results.filter((r) => r.error);
+      rememberEmpty(ok);
       setMsg(ok.length ? L.salesC.collected(ok) : "");
       if (bad.length)
         setError(
@@ -1749,6 +1852,8 @@ function App() {
               ]),
             ]}
             onCollect={(only) => collectGoods(only)}
+            onUpload={(f, name) => uploadProducts(f, "store:" + name)}
+            canUpload={!CLOUD || connected}
             onOpen={(name) => {
               setActive("store:" + name);
               setView("products");
@@ -1876,14 +1981,7 @@ function App() {
             L={L}
             lang={lang}
             target={storeName(target) ? labels.a[target] : ""}
-            onUpload={(f) => uploadProducts(f, target)}
-            onCollect={() =>
-              collectGoods(storeName(target) ? [storeName(target)] : [])
-            }
-            connected={connected}
-            readOnly={!admin}
-            canUpload={!CLOUD || connected}
-            busy={busy}
+            onCollect={!admin ? null : () => setView("collectGoods")}
           />
         ) : view === "inventory" ? (
           <Stock

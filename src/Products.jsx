@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { PRODUCT_STATUS, PRODUCT_ORDER, PRICE_STATUS } from "./productStatus";
 import { ProductDates } from "./ProductDates";
 
@@ -49,13 +49,8 @@ export default function Products({
   L,
   lang,
   target,
-  onUpload,
   onCollect,
-  connected,
-  readOnly,
-  canUpload,
   showFiles,
-  busy,
 }) {
   const P = L.prod;
   const ko = lang === "ko";
@@ -68,7 +63,6 @@ export default function Products({
     [when, setWhen] = useState(""), // 등록일 필터: "2026-11" 또는 "2026-11-05"
     [unit, setUnit] = useState("month"),
     [mode, setMode] = useState("skc"); // skc: 상품(SKC)별, sku: SKU별 한 줄씩
-  const input = useRef();
   const stLabel = (s) =>
     ko
       ? (Object.values(PRODUCT_STATUS).find(([k]) => k === s) || [, s])[1]
@@ -140,48 +134,18 @@ export default function Products({
       next.has(k) ? next.delete(k) : next.add(k);
       return next;
     });
-  // 3개 판매점 상품 목록에서 下载查询结果로 자동 수집
-  const collect = !readOnly && (
-    <button
-      className="pick"
-      disabled={!connected || !!busy}
-      title={connected ? P.collectHint : P.collectNeedsExt}
-      onClick={onCollect}
-    >
-      {busy === "goods" ? P.collecting : target ? P.collectOne : P.collectAll}
-    </button>
-  );
-  const pick = !readOnly && (
-    <>
-      {collect}
-      <input
-        hidden
-        ref={input}
-        type="file"
-        accept=".xlsx"
-        onChange={(e) => {
-          if (e.target.files[0]) onUpload(e.target.files[0]);
-          e.target.value = "";
-        }}
-      />
-      <button
-        className="pick secondary"
-        disabled={!target || !!busy || !canUpload}
-        title={
-          !canUpload ? L.bridge.needed : target ? undefined : P.pickAccount
-        }
-        onClick={() => input.current.click()}
-      >
-        {P.upload}
-      </button>
-    </>
-  );
   if (!all.length)
     return (
       <section className="prodempty">
         <p>{target ? P.none(target) : P.noneAll}</p>
-        {!readOnly && <p className="dim">{P.how}</p>}
-        {target ? pick : collect}
+        {onCollect && (
+          <>
+            <p className="dim">{P.how}</p>
+            <button className="pick" onClick={onCollect}>
+              {P.go}
+            </button>
+          </>
+        )}
       </section>
     );
   const th = (k, label) => (
@@ -201,7 +165,6 @@ export default function Products({
           {showFiles && files.join(" · ") + " · "}
           {P.summary(all.length, items.length)}
         </span>
-        {pick}
       </div>
       <section>
         <div className="statusbar">

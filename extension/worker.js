@@ -66,8 +66,9 @@ async function readGoods(target) {
   };
 }
 // 마케팅 데이터 화면: 기간을 넣고 조회한 뒤 한 페이지 500개로 맞춘다.
-// preset: "7" | "30" (근 N일 버튼이 있으면 그걸 누른다), start/end: YYYY-MM-DD
-async function prepareSales(target, preset, start, end) {
+// 统计日期는 "시작 ~ 종료"가 한 칸에 든 달력이다. 近7天 등은 오늘을 포함해 앱의 기간과 다르므로 쓰지 않고
+// 늘 시작일과 종료일을 달력에서 직접 누른다. start/end: YYYY-MM-DD
+async function prepareSales(target, start, end) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (e) =>
     e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
@@ -80,127 +81,219 @@ async function prepareSales(target, preset, start, end) {
           e.children.length <= 1 &&
           re.test((e.innerText || "").trim()),
       );
-  const readDates = () =>
-    [...document.querySelectorAll("input")]
-      .filter(visible)
-      .flatMap((e) =>
-        (e.value.match(/\d{4}[-/]\d\d[-/]\d\d/g) || []).map((d) =>
-          d.replace(/\//g, "-"),
-        ),
-      );
+  const datesIn = (e) =>
+    (e?.value.match(/\d{4}[-/]\d\d[-/]\d\d/g) || []).map((d) =>
+      d.replace(/\//g, "-"),
+    );
+  // 날짜 두 개가 한 칸에 든 입력칸(统计日期)
+  const dateInput = () =>
+    [...document.querySelectorAll("input")].find(
+      (e) => visible(e) && datesIn(e).length === 2,
+    );
+  const readDates = () => datesIn(dateInput());
   const applied = () => {
     const d = readDates();
     return d[0] === start && d[1] === end;
   };
-  // 펼쳐진 달력에서 해당 월을 찾아 그 날짜 칸을 누른다
+  const press = (e) => {
+    for (const type of ["mousedown", "mouseup", "click"])
+      e.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, view: window }),
+      );
+  };
+  const dayCells = (box) =>
+    [...box.querySelectorAll("td")].filter(
+      (e) => visible(e) && /^\d{1,2}$/.test(e.innerText.trim()),
+    );
+  // 열린 달력: 날짜 칸과 确认 버튼을 함께 담은 가장 작은 상자
+  function panel() {
+    for (const ok of [...document.querySelectorAll("button")].reverse()) {
+      if (!visible(ok) || !/^(确认|确定)$/.test(ok.innerText.trim())) continue;
+      let box = ok.parentElement;
+      while (box && box !== document.body && dayCells(box).length < 28)
+        box = box.parentElement;
+      if (box && box !== document.body) return { box, ok };
+    }
+  }
+  // 달마다 { at: 연*12+월, cells }. 연도 선택 칸과 월 글자가 따로 있어 표 위쪽의 위치로 짝을 찾는다
+  function months(box) {
+    const words = [...box.querySelectorAll("*")]
+      .filter((e) => visible(e) && !e.closest("td"))
+      .map((e) => ({
+        text: (e.tagName === "INPUT"
+          ? e.value
+          : [...e.childNodes]
+              .filter((n) => n.nodeType === 3)
+              .map((n) => n.data)
+              .join("")
+        ).trim(),
+        r: e.getBoundingClientRect(),
+      }))
+      .filter((w) => w.text);
+    const tables = new Map();
+    for (const c of dayCells(box)) {
+      const t = c.closest("table");
+      tables.set(t, [...(tables.get(t) || []), c]);
+    }
+    return [...tables.values()]
+      .filter((cells) => cells.length >= 28)
+      .map((cells) => {
+        const rects = cells.map((c) => c.getBoundingClientRect());
+        const left = Math.min(...rects.map((r) => r.left));
+        const right = Math.max(...rects.map((r) => r.right));
+        const top = Math.min(...rects.map((r) => r.top));
+        const above = words.filter(({ r }) => {
+          const x = (r.left + r.right) / 2;
+          return x >= left && x <= right && r.bottom <= top + 2;
+        });
+        const year = above.find((w) =>
+          /^\d{4}\s*年?($|\s*\d{1,2}\s*月$)/.test(w.text),
+        );
+        const month = above.find((w) => /(^|年)\s*\d{1,2}\s*月$/.test(w.text));
+        return {
+          at:
+            year && month
+              ? Number(year.text.slice(0, 4)) * 12 +
+                Number(/(\d{1,2})\s*月$/.exec(month.text)[1])
+              : 0,
+          cells,
+          left,
+          right,
+          head: month?.r,
+        };
+      })
+      .sort((a, b) => a.left - b.left);
+  }
+  // 달력 머리글 줄의 맨 왼쪽(이전 달) 또는 맨 오른쪽(다음 달) 화살표
+  function arrow(box, list, back) {
+    const row = (list[0].head.top + list[0].head.bottom) / 2;
+    const icons = [...box.querySelectorAll("svg,i,button,[class*='icon' i]")]
+      .filter((e) => visible(e) && !e.closest("td"))
+      .map((e) => ({ e, r: e.getBoundingClientRect() }))
+      .filter(
+        ({ r }) => r.width < 60 && Math.abs((r.top + r.bottom) / 2 - row) < 15,
+      )
+      .sort((a, b) => a.r.left - b.r.left || a.r.width - b.r.width);
+    const hit = back ? icons[0] : icons.at(-1);
+    if (!hit) return null;
+    // 연도 선택 칸의 화살표를 잘못 누르지 않도록 달력 양 끝에 있는 것만 쓴다
+    const x = (hit.r.left + hit.r.right) / 2;
+    const near = back ? x < list[0].left + 40 : x > list.at(-1).right - 40;
+    return near ? hit.e : null;
+  }
   async function pickDay(day) {
     const [y, m, d] = day.split("-").map(Number);
-    const cellsOf = (box) =>
-      [...box.querySelectorAll("td")].filter(
-        (e) => visible(e) && /^\d{1,2}$/.test(e.innerText.trim()),
-      );
-    for (let i = 0; i < 24; i++) {
-      const heads = [...document.querySelectorAll("div,span,th,button")]
-        .filter((e) => visible(e))
-        .map((e) => [
-          e,
-          /^(\d{4})\s*年\s*(\d{1,2})\s*月$/.exec((e.innerText || "").trim()),
-        ])
-        .filter(([, t]) => t)
-        .map(([e, t]) => ({ e, at: t[1] * 12 + Number(t[2]) }));
-      if (!heads.length) return "no calendar";
-      const want = y * 12 + m;
-      const hit = heads.filter((h) => h.at === want).at(-1);
+    const want = y * 12 + m;
+    for (let i = 0; i < 60; i++) {
+      const open = panel();
+      if (!open) return "no calendar";
+      const list = months(open.box);
+      if (!list.length || list.some((k) => !k.at)) return "no month";
+      const hit = list.find((k) => k.at === want);
       if (hit) {
-        let box = hit.e;
-        while (box && cellsOf(box).length < 28) box = box.parentElement;
-        if (!box) return "no cells";
-        const same = cellsOf(box).filter(
-          (e) => Number(e.innerText.trim()) === d,
-        );
+        const same = hit.cells.filter((e) => Number(e.innerText.trim()) === d);
         const cell = d <= 15 ? same[0] : same.at(-1); // 앞뒤 달의 같은 숫자 제외
         if (!cell) return "no day";
-        (cell.querySelector("div,span") || cell).click();
+        if (
+          cell.getAttribute("aria-disabled") === "true" ||
+          /disabled/i.test(
+            cell.className + (cell.firstElementChild?.className || ""),
+          )
+        )
+          return "disabled";
+        let leaf = cell;
+        while (leaf.firstElementChild) leaf = leaf.firstElementChild;
+        press(leaf);
         await sleep(400);
         return "ok";
       }
-      const back = heads[0].at > want;
-      const arrows = [
-        ...document.querySelectorAll(
-          back ? '[class*="prev" i]' : '[class*="next" i]',
-        ),
-      ].filter(
-        (e) =>
-          visible(e) && !e.closest('[class*="pagination" i],[class*="PGT_" i]'),
-      );
-      const arrow =
-        arrows.find((e) => /month/i.test(String(e.className))) || arrows.at(-1);
-      if (!arrow) return "no arrow";
-      arrow.click();
-      await sleep(250);
+      const button = arrow(open.box, list, list[0].at > want);
+      if (!button) return "no arrow";
+      const old = list.map((k) => k.at).join();
+      press(button);
+      for (let k = 0; k < 12; k++) {
+        await sleep(100);
+        const now = panel();
+        if (
+          now &&
+          months(now.box)
+            .map((q) => q.at)
+            .join() !== old
+        )
+          break;
+      }
+      const now = panel();
+      if (
+        now &&
+        months(now.box)
+          .map((q) => q.at)
+          .join() === old
+      )
+        return "month stuck";
     }
     return "month not found";
+  }
+  // 표의 글자. 불러오는 중이면 ""
+  const tableText = () => {
+    const busy = [
+      ...document.querySelectorAll('[class*="spin" i],[class*="loading" i]'),
+    ].some((e) => visible(e) && e.getBoundingClientRect().height > 10);
+    if (busy) return "";
+    return [...document.querySelectorAll("tbody")]
+      .filter((t) => visible(t) && !panel()?.box.contains(t))
+      .map((t) => t.innerText)
+      .join("\n");
+  };
+  // 표가 old와 달라지고(최대 limit) 더 바뀌지 않을 때까지 기다린다
+  async function settle(old, limit) {
+    const until = Date.now() + limit;
+    let last = null;
+    let still = 0;
+    while (Date.now() < until && still < 4) {
+      await sleep(250);
+      const now = tableText();
+      still = now && now !== old && now === last ? still + 1 : 0;
+      last = now;
+    }
+    return still >= 4;
   }
   const out = { steps: [] };
   for (let i = 0; i < 80 && !byText(/^批量导出数据$/); i++) await sleep(250);
   out.ready = !!byText(/^批量导出数据$/);
+  // 처음 열 때 불러오는 기본 기간 자료가 조회 결과보다 늦게 오지 않게 먼저 기다린다
+  await settle(null, 8000);
   // 1) 기간
-  const presetBtn =
-    preset && byText(new RegExp("^(近|最近)\\s*" + preset + "\\s*(天|日)$"));
-  if (presetBtn) {
-    presetBtn.click();
-    out.steps.push("preset " + presetBtn.innerText.trim());
-  } else {
-    const inputs = [...document.querySelectorAll("input")].filter(visible);
-    const dated = inputs.filter((e) => /\d{4}[-/]\d\d[-/]\d\d/.test(e.value));
-    const from =
-      inputs.find((e) => /开始|起始|start/i.test(e.placeholder || "")) ||
-      dated[0];
-    const to =
-      inputs.find((e) => /结束|截止|end/i.test(e.placeholder || "")) ||
-      dated[1];
-    out.inputs = inputs.slice(0, 12).map((e) => e.placeholder || e.value);
-    const put = async (el, v) => {
-      el.focus();
-      el.click();
-      await sleep(200);
-      const set = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        "value",
-      ).set;
-      set.call(el, v);
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-      el.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
-      );
-      await sleep(300);
-    };
-    // 읽기 전용 칸에 글자를 넣으면 보이기만 하고 조회에는 안 먹으므로 달력으로 간다
-    if (from && to && !from.readOnly && !to.readOnly) {
-      await put(from, start);
-      await put(to, end);
-      document.body.click();
-      out.steps.push("dates " + from.value + " ~ " + to.value);
-    } else out.steps.push(from && to ? "readonly dates" : "no date inputs");
-    // 글자로 안 들어가는 달력이면 날짜 칸을 직접 누른다
-    if (!applied() && (from || dated[0])) {
-      (from || dated[0]).click();
-      await sleep(500);
-      for (const day of [start, end])
-        out.steps.push("calendar " + day + " " + (await pickDay(day)));
-      const ok = byText(/^(确定|确认)$/, "button");
-      if (ok) ok.click();
-      await sleep(400);
+  out.inputs = [...document.querySelectorAll("input")]
+    .filter(visible)
+    .slice(0, 12)
+    .map((e) => e.placeholder || e.value);
+  if (!dateInput()) out.steps.push("no date input");
+  else if (applied()) out.steps.push("dates already");
+  else {
+    if (!panel()) {
+      dateInput().focus();
+      press(dateInput());
+      for (let i = 0; i < 20 && !panel(); i++) await sleep(150);
     }
+    for (const day of [start, end]) {
+      const did = await pickDay(day);
+      out.steps.push("calendar " + day + " " + did);
+      if (did !== "ok") break;
+    }
+    const open = panel();
+    if (open) press(open.ok);
+    for (let i = 0; i < 12 && !applied(); i++) await sleep(150);
   }
   await sleep(400);
-  // 2) 조회
-  const query = byText(/^(查询|搜索)$/, "button");
+  // 2) 조회(기간이 안 들어갔으면 하지 않는다. 호출한 쪽에서 멈춘다)
+  const query = applied() && byText(/^(查询|搜索)$/, "button");
   if (query) {
+    const old = tableText();
     query.click();
-    out.steps.push("query");
-    await sleep(2500);
+    await sleep(1000);
+    out.steps.push(
+      (await settle(old, 12000)) ? "query" : "query(표가 바뀌지 않음)",
+    );
   }
   // 3) 한 페이지 500개
   const has500 = () =>
@@ -221,7 +314,8 @@ async function prepareSales(target, preset, start, end) {
       if (opt) {
         opt.click();
         out.steps.push("page 500");
-        await sleep(2000);
+        await sleep(1500);
+        await settle(null, 10000);
       } else out.steps.push("no 500 option");
     } else out.steps.push("no page picker");
   } else out.steps.push("page 500 already");
@@ -1075,7 +1169,6 @@ async function run(command, sender) {
               : await inject(
                   prepareSales,
                   target,
-                  command.preset || "",
                   command.start || "",
                   command.end || "",
                 );
@@ -1089,10 +1182,15 @@ async function run(command, sender) {
     }
     throw Error("agentLogin");
   }
-  // 이미 열린 마케팅 데이터 화면에서 기간만 바꿔 다시 조회(날짜별 수집)
+  // 날짜별 수집의 다음 날: 표가 전날 체크한 행을 옛 값째로 기억하므로 화면을 새로 열고 조회한다
   if (action === "salesPeriod") {
     if ((await path()) !== salesPage) throw Error("tab");
-    return inject(prepareSales, command.target, "", command.start, command.end);
+    await chrome.tabs.update(tabId, { url: salesPage });
+    await wait(1200);
+    for (let i = 0; i < 60 && (await path()) !== salesPage; i++)
+      await wait(500);
+    if ((await path()) !== salesPage) throw Error("agentLogin");
+    return inject(prepareSales, command.target, command.start, command.end);
   }
   if (action === "salesExport") {
     if ((await path()) !== salesPage) throw Error("tab");
@@ -1121,6 +1219,11 @@ async function run(command, sender) {
     await wait(1200);
     await ready();
     info = await inject(storeMenu, "read", null);
+  } else {
+    // 보고 있던 쪽이나 옛 목록이 아니라 최신 목록의 첫 쪽을 받도록 다시 연다
+    await chrome.tabs.update(tabId, { url: shipping });
+    await wait(1200);
+    await ready();
   }
   if (info.current !== target) throw Error("wrongStore");
   return inject(prepareExport, action === "prepare");

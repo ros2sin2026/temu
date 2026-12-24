@@ -3,11 +3,12 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { PRODUCT_STATUS, PRICE_STATUS } from "./productStatus";
 import { SalesCharts } from "./SalesCharts";
 import { DayBars } from "./DayBars";
+import { SalesDayTable } from "./SalesDayTable";
 import { productInfo, shortList } from "./productInfo";
-import { dailyFiles, isDaily, mergeDays } from "./salesDays";
+import { dailyFiles, mergeDays } from "./salesDays";
 import { SalesPairs } from "./SalesPairs";
 
-// 매출 분석: 계정마다 가장 최근 매출 수집본(마케팅 데이터 活动商品明细, SPU 한 줄씩)
+// 매출 분석: 하루씩 받은 매출 수집본(마케팅 데이터 活动商品明细, SPU 한 줄씩)을 고른 기간만큼 더해 보여 준다
 const fmt = (n, d = 0) =>
   n == null
     ? "–"
@@ -36,8 +37,9 @@ export function Sales({
   const S = L.salesV;
   const [sort, setSort] = useState(["amount", -1]);
   const [q, setQ] = useState("");
-  const [wanted, setWanted] = useState("latest");
-  const [range, setRange] = useState(null); // 날짜별 보기의 시작·종료일
+  const [term, setTerm] = useState("all"); // 기간: 전체 · 최근 7일 · 최근 30일 · 직접 고름("")
+  const [custom, setCustom] = useState(null); // 직접 고른 시작·종료일
+  const [day, setDay] = useState(""); // 도표·표에서 누른 하루
   const [spu, setSpu] = useState(null); // 팝업으로 연 매출 행
   // 계정별 최근 파일(자료가 있는 것 우선)
   const daily = stores.map((name, i) => ({
@@ -46,50 +48,52 @@ export function Sales({
     days: dailyFiles(sales[name]),
   }));
   const allDays = [...new Set(daily.flatMap((s) => [...s.days.keys()]))].sort();
-  const periods = [
-    ...new Set(
-      stores.flatMap((n) =>
-        (sales[n] || [])
-          .filter((f) => f.rows && !isDaily(f) && f.period)
-          .map((f) => f.period),
-      ),
-    ),
-  ]
-    .sort()
-    .reverse();
-  // "latest" 최근 기간 수집본 · "days" 날짜별 수집본의 합 · "2026-12-11~2026-12-17" 그 기간 수집본
-  const mode =
-    (wanted === "days" && !allDays.length) ||
-    (!["latest", "days"].includes(wanted) && !periods.includes(wanted))
-      ? "latest"
-      : wanted === "latest" && !periods.length && allDays.length
-        ? "days"
-        : wanted;
-  const span = range || { from: allDays[0], to: allDays.at(-1) };
+  // 최근 N일은 마지막으로 받은 날부터 거꾸로 센다
+  const last = allDays.at(-1);
+  const back = (n) =>
+    new Date(Date.parse(last) - (n - 1) * 86400000).toISOString().slice(0, 10);
+  const span =
+    !last || (term === "" && custom)
+      ? custom || { from: "", to: "" }
+      : {
+          from:
+            term === "all" || back(Number(term)) < allDays[0]
+              ? allDays[0]
+              : back(Number(term)),
+          to: last,
+        };
+  // 고른 기간의 날짜만 도표와 표에 넘긴다
+  const inTerm = daily.map((s) => ({
+    ...s,
+    days: new Map([...s.days].filter(([d]) => d >= span.from && d <= span.to)),
+  }));
+  const shownDays = inTerm.some((s) => s.days.size);
+  const one = day >= span.from && day <= span.to ? day : "";
+  const dayView = {
+    stores: inTerm,
+    range: one ? { from: one, to: one } : null,
+    setRange: (r) => setDay(r ? r.from : ""),
+    cur: daily.flatMap((s) => [...s.days.values()])[0]?.currency || "CNY",
+  };
   const picked = stores.map((name, i) => {
-    const list = sales[name] || [];
-    const has = list.filter((f) => f.rows);
-    let file;
-    if (mode === "days") {
-      const files = [...daily[i].days]
-        .filter(([d]) => d >= span.from && d <= span.to)
-        .sort(([a], [b]) => (a < b ? -1 : 1))
-        .map(([, f]) => f);
-      const items = mergeDays(files);
-      file = files.length
+    const files = [...inTerm[i].days]
+      .filter(([d]) => !one || d === one)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([, f]) => f);
+    const items = mergeDays(files);
+    return {
+      name,
+      id: ids[i],
+      file: files.length
         ? {
-            period:
-              span.from === span.to ? span.from : span.from + "~" + span.to,
+            period: one || span.from + "~" + span.to,
             got: files.length,
             rows: items.length,
             currency: files[0].currency,
             items,
           }
-        : undefined;
-    } else if (mode === "latest")
-      file = has.filter((f) => !isDaily(f)).at(-1) || list.at(-1);
-    else file = has.filter((f) => f.period === mode).at(-1);
-    return { name, id: ids[i], file, empty: list.length > 0 && !has.length };
+        : undefined,
+    };
   });
   const rows = useMemo(() => {
     const out = [];
@@ -116,7 +120,7 @@ export function Sales({
       }
     }
     return out;
-  }, [sales, products, stores.join("\n"), mode, span.from, span.to, lang]);
+  }, [sales, products, stores.join("\n"), span.from, span.to, one, lang]);
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const list = rows.filter((r) =>
     words.every((w) =>
@@ -150,13 +154,13 @@ export function Sales({
       </button>
     </th>
   );
-  if (!rows.length && !allDays.length && !periods.length)
+  if (!allDays.length)
     return (
       <section className="prodempty">
-        <p>{picked.some((p) => p.empty) ? S.onlyEmpty : S.none}</p>
+        <p>{S.noDaily}</p>
         {onCollect && (
           <>
-            <p className="dim">{S.how}</p>
+            <p className="dim">{S.noDailyHow}</p>
             <button className="pick" onClick={onCollect}>
               {S.go}
             </button>
@@ -167,71 +171,55 @@ export function Sales({
   return (
     <>
       <div className="tools salesperiod">
-        <label>
-          {S.period}{" "}
-          <select
-            className="catsel"
-            value={mode}
-            onChange={(e) => {
-              setWanted(e.target.value);
-              setRange(null);
-            }}
-          >
-            {periods.length > 0 && <option value="latest">{S.latest}</option>}
-            {allDays.length > 0 && (
-              <option value="days">{S.dayMode(allDays.length)}</option>
-            )}
-            {periods.map((p) => (
-              <option key={p} value={p}>
-                {p.replace("~", " ~ ")}
-              </option>
-            ))}
-          </select>
-        </label>
-        {mode === "days" && (
-          <span className="dates">
-            {["from", "to"].map((k, i) => (
-              <React.Fragment key={k}>
-                {i > 0 && " ~ "}
-                <DateInput
-                  L={L}
-                  aria-label={k === "from" ? L.salesC.from : L.salesC.to}
-                  value={span[k]}
-                  min={k === "to" ? span.from : allDays[0]}
-                  max={k === "from" ? span.to : allDays.at(-1)}
-                  onChange={(e) =>
-                    e.target.value && setRange({ ...span, [k]: e.target.value })
-                  }
-                />
-              </React.Fragment>
-            ))}
-            {range && (
-              <button className="linkbtn" onClick={() => setRange(null)}>
-                {S.allDays}
-              </button>
-            )}
-          </span>
-        )}
-        {!allDays.length && onCollect && (
-          <span className="dim">
-            {S.noDaily}{" "}
-            <button className="linkbtn" onClick={onCollect}>
-              {S.goDaily}
+        <b>{S.byDay}</b>
+        <div className="seg" role="group" aria-label={S.period}>
+          {["all", "7", "30"].map((k) => (
+            <button
+              key={k}
+              aria-pressed={term === k}
+              onClick={() => {
+                setTerm(k);
+                setDay("");
+              }}
+            >
+              {k === "all" ? S.allDays : L.salesC.lastN(k)}
             </button>
-          </span>
+          ))}
+        </div>
+        <span className="dates">
+          {["from", "to"].map((k, i) => (
+            <React.Fragment key={k}>
+              {i > 0 && " ~ "}
+              <DateInput
+                L={L}
+                aria-label={k === "from" ? L.salesC.from : L.salesC.to}
+                value={span[k]}
+                min={k === "to" ? span.from : allDays[0]}
+                max={k === "from" ? span.to : last}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  setCustom({ ...span, [k]: e.target.value });
+                  setTerm("");
+                  setDay("");
+                }}
+              />
+            </React.Fragment>
+          ))}
+        </span>
+        <span className="dim">{S.dayMode(allDays.length)}</span>
+        {one && (
+          <button className="linkbtn" onClick={() => setDay("")}>
+            {S.clearDay(one)}
+          </button>
         )}
       </div>
-      {allDays.length > 0 && (
-        <DayBars
-          {...{ S, L, money }}
-          stores={daily}
-          range={mode === "days" ? range : null}
-          setRange={(r) => {
-            setWanted("days");
-            setRange(r);
-          }}
-          cur={daily.flatMap((s) => [...s.days.values()])[0]?.currency || "CNY"}
-        />
+      {shownDays ? (
+        <>
+          <DayBars {...{ S, L, money }} {...dayView} />
+          <SalesDayTable {...{ S, L, money }} {...dayView} />
+        </>
+      ) : (
+        <p className="empty">{S.noneInTerm}</p>
       )}
       <p className="dim prodfile">
         {picked

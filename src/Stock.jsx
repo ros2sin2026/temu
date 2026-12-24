@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { parseStock } from "./stockSheet";
-import { StockCharts, inBand } from "./StockCharts";
+import { parseStock, stockState } from "./stockSheet";
+import { StateLegend, StockCharts, inBand } from "./StockCharts";
 import { MultiChart } from "./MultiChart";
 import { productInfo } from "./productInfo";
 
@@ -144,6 +144,7 @@ export function Stock({
           return {
             ...r,
             key: name + i,
+            state: ["good", "other", "urgent"].indexOf(stockState(r)), // 정렬: 긴급이 먼저
             store: name,
             head: stock[name].head,
             skc: r.skc || p?.skc || "",
@@ -287,9 +288,12 @@ export function Stock({
             "SKC " + (r.skc || "–"),
             "SKU " + r.sku,
             multi && (alias?.(r.store) || r.store),
+            S.stateLabel + " " + S.state[stockState(r)],
             ...r.info,
           ]}
           onPick={pickRow}
+          toneOf={(r) => `var(--st-${stockState(r)})`}
+          toneLegend={<StateLegend S={S} rows={list} />}
         />
       )}
       <StockCharts {...{ S, found, band, setBand, coverage }} />
@@ -312,6 +316,7 @@ export function Stock({
             <tr>
               {multi && th("store", L.thA)}
               {th("title", S.product)}
+              {th("state", S.stateLabel)}
               {th("skc", "SKC ID")}
               {th("sku", "SKU ID")}
               {shown.map((k) => th(k, S[k]))}
@@ -333,6 +338,11 @@ export function Stock({
                     </button>
                     {r.spec && <span className="dim pid">{r.spec}</span>}
                   </td>
+                  <td>
+                    <span className={"pill st-" + stockState(r)}>
+                      {S.state[stockState(r)]}
+                    </span>
+                  </td>
                   <td className="mono">{r.skc || "–"}</td>
                   <td className="mono">{r.sku || "–"}</td>
                   {shown.map((k) => (
@@ -343,7 +353,7 @@ export function Stock({
                 </tr>
                 {open === r.key && (
                   <tr className="skus">
-                    <td colSpan={3 + shown.length + (multi ? 1 : 0)}>
+                    <td colSpan={4 + shown.length + (multi ? 1 : 0)}>
                       <dl className="rawcells">
                         {r.cells.map((c, i) => (
                           <div key={i}>
@@ -361,7 +371,7 @@ export function Stock({
               <tr>
                 <td
                   className="empty"
-                  colSpan={3 + shown.length + (multi ? 1 : 0)}
+                  colSpan={4 + shown.length + (multi ? 1 : 0)}
                 >
                   {L.noMatch}
                 </td>

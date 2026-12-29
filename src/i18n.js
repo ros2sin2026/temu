@@ -33,6 +33,7 @@ export const I18N = {
       collectSales: "매출 수집",
       collectStock: "재고 수집",
       collectBatch: "일괄 수집",
+      collectStats: "수집 통계",
       collectGroup: "수집 관리",
       admin: "관리자 센터",
       accounts: "계정 보기",
@@ -210,10 +211,71 @@ export const I18N = {
         menu: "판매자 센터에서 판매점 전환 메뉴를 찾지 못했습니다. 로그인 상태를 확인하세요.",
         stores: "판매점 목록을 읽지 못했습니다.",
         page: "발송서 목록을 열지 못했습니다. 판매자 센터 로그인을 확인하세요.",
-        path: "확장 프로그램이 이전 버전입니다. chrome://extensions에서 새로고침(1.14.3)하세요.",
+        path: "확장 프로그램이 이전 버전입니다. chrome://extensions에서 새로고침(1.15.1)하세요.",
         serverOld:
           "서버가 이전 버전입니다. 터미널에서 Ctrl+C 후 npm start로 다시 띄워 주세요.",
       },
+    },
+    pages: {
+      label: "페이지 수",
+      info: (n) =>
+        n === 1
+          ? "1페이지만 · 판매점마다 최대 100건"
+          : `1~${n}페이지 · 판매점마다 최대 ${n * 100}건`,
+      failed: ({ page, error }) =>
+        `${page}페이지부터 받지 못했습니다. 앞 페이지는 저장돼 있습니다. (` +
+        ({
+          pager: "다음 페이지 버튼을 찾지 못했습니다",
+          pageSame: "페이지가 넘어가지 않았습니다",
+          pageDialog: "앞 페이지의 내보내기 창이 닫히지 않았습니다",
+          action: "확장 프로그램을 1.15.0으로 새로고침하세요",
+          "Unexpected row count": "받은 엑셀이 화면의 페이지와 달랐습니다",
+        }[error] || error) +
+        ")",
+    },
+    stats: {
+      coverage: "계정별 데이터 현황",
+      history: "전체 수집 내역",
+      kinds: {
+        orders: "발주",
+        details: "SKC·SKU 매칭",
+        goods: "상품",
+        sales: "매출",
+        stock: "재고",
+      },
+      kind: "종류",
+      period: "데이터 기간",
+      basis: {
+        orders: "생성일",
+        goods: "등록일",
+        sales: "판매일",
+        stock: "수집일",
+      },
+      from: "시작일",
+      to: "마지막 날",
+      amount: "자료",
+      detail: "상세",
+      lastAt: "최근 수집",
+      times: "횟수",
+      check: "확인할 점",
+      none: "수집 안 함",
+      noMatch: "상품 매칭 필요",
+      shipments: (n) => `발송서 ${n}건`,
+      linked: (n) => `상품 매칭 ${n}건`,
+      days: (n) => `${n}일치`,
+      missing: (n) => `${n}일 빠짐`,
+      totalsOnly: "기간 합계만 있음",
+      sku: (n) => `SKU ${n}개`,
+      skc: (n) => `SKC ${n}개`,
+      ago: (n) => (n ? `${n}일 전` : "오늘"),
+      note: "발주 기간은 받은 발송서의 생성일 범위입니다. 그 사이의 발송서를 모두 받았다는 뜻은 아닙니다. 매출은 하루씩 받은 날짜 기준이며, 빠진 날짜는 처음 받은 날부터 어제까지 셉니다. 상품은 가장 최근 엑셀에 든 상품의 등록일 범위이고, 재고는 가장 최근에 화면을 읽은 날의 자료입니다.",
+      allStores: "모든 판매점",
+      empty: "조건에 맞는 수집 내역이 없습니다.",
+      loading: "수집 내역을 읽는 중…",
+      failed:
+        "수집 내역을 읽지 못했습니다. 로컬 앱의 admin 로그인을 확인하세요.",
+      broken: "읽지 못함",
+      more: (n) => `더 보기 (${n}건 남음)`,
     },
     batch: {
       what: "수집할 항목",
@@ -383,7 +445,7 @@ export const I18N = {
       const same = list.filter((d) => d.unchanged).length,
         sum = (k) => list.reduce((n, d) => n + (d[k] || 0), 0);
       return (
-        `${list.length}개 판매점 수집 완료 · 신규 ${sum("added")}건 · 상태 변경 ${sum("changed")}건` +
+        `${list.length}개 판매점 수집 완료${list.some((d) => d.pages > 1) ? ` · 받은 발송서 ${list.reduce((n, d) => n + d.raw.length, 0)}건` : ""} · 신규 ${sum("added")}건 · 상태 변경 ${sum("changed")}건` +
         (same ? ` · 변경 없음 ${same}곳(저장 안 함)` : "") +
         (list.some((d) => d.missing)
           ? ` · 상품 정보 매칭 ${list.reduce((n, d) => n + d.raw.length - (d.missing?.length || 0), 0)}/${list.reduce((n, d) => n + d.raw.length, 0)}건`
@@ -603,6 +665,7 @@ export const I18N = {
       collectSales: "销售采集",
       collectStock: "库存采集",
       collectBatch: "批量采集",
+      collectStats: "采集统计",
       collectGroup: "采集管理",
       admin: "管理中心",
       accounts: "查看店铺",
@@ -766,9 +829,69 @@ export const I18N = {
         menu: "未找到切换店铺菜单，请检查登录状态。",
         stores: "无法读取店铺列表。",
         page: "无法打开发货单列表，请检查卖家中心登录状态。",
-        path: "扩展程序版本过旧，请在 chrome://extensions 中重新加载（1.14.3）。",
+        path: "扩展程序版本过旧，请在 chrome://extensions 中重新加载（1.15.1）。",
         serverOld: "服务器版本过旧，请按 Ctrl+C 后重新运行 npm start。",
       },
+    },
+    pages: {
+      label: "页数",
+      info: (n) =>
+        n === 1
+          ? "仅第 1 页 · 每家店铺最多 100 条"
+          : `第 1~${n} 页 · 每家店铺最多 ${n * 100} 条`,
+      failed: ({ page, error }) =>
+        `从第 ${page} 页起未能采集，之前的页已保存。（` +
+        ({
+          pager: "未找到下一页按钮",
+          pageSame: "页面未翻页",
+          pageDialog: "上一页的导出窗口未关闭",
+          action: "请将扩展程序更新至 1.15.0",
+          "Unexpected row count": "下载的表格与当前页不一致",
+        }[error] || error) +
+        "）",
+    },
+    stats: {
+      coverage: "各账号数据情况",
+      history: "全部采集记录",
+      kinds: {
+        orders: "发货单",
+        details: "SKC·SKU 匹配",
+        goods: "商品",
+        sales: "销售",
+        stock: "库存",
+      },
+      kind: "类型",
+      period: "数据日期",
+      basis: {
+        orders: "创建日",
+        goods: "上架创建日",
+        sales: "销售日",
+        stock: "采集日",
+      },
+      from: "开始日",
+      to: "最后日",
+      amount: "数据",
+      detail: "详情",
+      lastAt: "最近采集",
+      times: "次数",
+      check: "待确认",
+      none: "未采集",
+      noMatch: "需匹配商品",
+      shipments: (n) => `发货单 ${n} 单`,
+      linked: (n) => `已匹配商品 ${n} 单`,
+      days: (n) => `共 ${n} 天`,
+      missing: (n) => `缺少 ${n} 天`,
+      totalsOnly: "仅有时间段合计",
+      sku: (n) => `SKU ${n} 个`,
+      skc: (n) => `SKC ${n} 个`,
+      ago: (n) => (n ? `${n} 天前` : "今天"),
+      note: "发货单日期为已采集发货单的创建日期范围，不代表期间的发货单已全部采集。销售按每日数据计算，缺少的日期从首次采集日算到昨天。商品为最近一次表格中商品的创建日期范围，库存为最近一次读取页面当天的数据。",
+      allStores: "全部店铺",
+      empty: "没有符合条件的采集记录。",
+      loading: "正在读取采集记录…",
+      failed: "无法读取采集记录，请检查本机应用的 admin 登录。",
+      broken: "无法读取",
+      more: (n) => `显示更多（剩余 ${n} 条）`,
     },
     batch: {
       what: "采集项目",
@@ -918,7 +1041,7 @@ export const I18N = {
       const same = list.filter((d) => d.unchanged).length,
         sum = (k) => list.reduce((n, d) => n + (d[k] || 0), 0);
       return (
-        `${list.length} 家店铺采集完成 · 新增 ${sum("added")} 单 · 状态变化 ${sum("changed")} 单` +
+        `${list.length} 家店铺采集完成${list.some((d) => d.pages > 1) ? ` · 共 ${list.reduce((n, d) => n + d.raw.length, 0)} 单` : ""} · 新增 ${sum("added")} 单 · 状态变化 ${sum("changed")} 单` +
         (same ? ` · ${same} 家无变化（未保存）` : "") +
         (list.some((d) => d.missing)
           ? ` · 商品信息匹配 ${list.reduce((n, d) => n + d.raw.length - (d.missing?.length || 0), 0)}/${list.reduce((n, d) => n + d.raw.length, 0)} 单`

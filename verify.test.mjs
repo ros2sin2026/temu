@@ -26,6 +26,17 @@ test("rejects a same-period file with no shipment in common", () => {
     "Zibo",
   );
 });
+test("accepts older pages only after page 1 and never another store's", () => {
+  assert.equal(verifyStore([row("FH5")], known, "Zibo", true).name, "Zibo");
+  assert.throws(
+    () => verifyStore([row("FH9")], known, "Zibo", true),
+    /wrongStore: Fuyuan 1/,
+  );
+  assert.throws(
+    () => verifyStore([row("FH5")], known, "ZhouCun", true),
+    /wrongStore/,
+  );
+});
 test("first collection of a new store is accepted", () => {
   assert.equal(verifyStore([row("FH5")], known, "ZhouCun").name, "ZhouCun");
 });

@@ -42,8 +42,8 @@ const mock = createServer((req, res) => {
  })
  </script>
  <button onclick="list.hidden=false">全部</button>
- <div hidden id="list"><span>FH12345678<span id="num"></span><script>num.textContent=active+(second?5:0)</script></span><span>100</span><button onclick="dialogBox.hidden=false">导出列表数据</button></div>
- <div hidden id="dialogBox"><p>共100条数据，确认导出吗？</p><button onclick="document.title='exported'">确认</button></div>`);
+ <div hidden id="list"><span>FH12345678<span id="num"></span><script>let at=1;const fill=()=>{num.textContent=active+(second?5:0)+(at>1?String(at):'');const n=Math.min(250-(at-1)*100,100);ask.textContent='共'+n+'条数据，确认导出吗？';nextPage.className='PGT_next'+(at===3?' PGT_disabled':'')}</script></span><span>100</span><button onclick="dialogBox.hidden=false">导出列表数据</button><p>共有 250 条</p><ul class="PGT_pager"><li>1</li><li onclick="at=2;setTimeout(fill,300)">2</li><li id="nextPage" class="PGT_next" onclick="if(at<3){at++;setTimeout(fill,300)}">&gt;</li></ul></div>
+ <div hidden id="dialogBox"><p id="ask"></p><button onclick="document.title='exported';dialogBox.hidden=true">确认</button></div><script>fill()</script>`);
 });
 await new Promise((ok) => mock.listen(0, "127.0.0.1", ok));
 const ext = await mkdtemp(resolve(tmpdir(), "temu-test-"));
@@ -69,17 +69,23 @@ const ctx = await chromium.launchPersistentContext("", {
 try {
   const page = ctx.pages()[0];
   const saved = [];
+  const exported = []; // [페이지, 건수]
   await page.route("**/api/latest", (r) => r.fulfill({ json: null }));
   await page.route("**/api/chrome", (r) => {
-    const { name } = JSON.parse(
+    const { name, page, count } = JSON.parse(
       decodeURIComponent(r.request().headers()["x-temu-store"]),
     );
     saved.push(name);
+    exported.push([page, count]);
+    const book = parseExcel(sampleWorkbook(), I18N.ko);
+    // 페이지마다 다른 발송서
+    if (page > 1) for (const x of book.raw) x[0] += "0" + page;
     return r.fulfill({
       json: {
         name,
         file: name + ".xlsx",
-        ...parseExcel(sampleWorkbook(), I18N.ko),
+        ...book,
+        raw: book.raw.slice(0, count),
       },
     });
   });
@@ -248,9 +254,21 @@ try {
   // 판매점이 하나뿐인 ID도 수집까지 된다
   const before = saved.length;
   await folders.nth(2).getByText("발주 수집").click();
+  // 페이지 수: 기본은 1이고, 늘리면 마지막 페이지(250건이라 3페이지)까지만 받는다
+  const pages = page.getByRole("spinbutton", { name: "페이지 수" });
+  assert.equal(await pages.inputValue(), "1");
+  assert.ok(exported.every(([n]) => n === 1));
+  await pages.fill("4");
   await only.click();
-  await page.getByText(/1개 판매점 수집 완료/).waitFor({ timeout: 40000 });
-  assert.deepEqual(saved.slice(before), ["F shop"]);
+  await page
+    .getByText(/1개 판매점 수집 완료 · 받은 발송서 250건/)
+    .waitFor({ timeout: 40000 });
+  assert.deepEqual(saved.slice(before), ["F shop", "F shop", "F shop"]);
+  assert.deepEqual(exported.slice(before), [
+    [1, 100],
+    [2, 100],
+    [3, 50],
+  ]);
   // 半托管 판매점뿐인 ID는 이유를 알려 준다
   await seller.evaluate(() => {
     localStorage.login = "semi";

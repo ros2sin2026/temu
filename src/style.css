@@ -2369,3 +2369,70 @@ button.pair .name,
   color: var(--accent);
   font-weight: 600;
 }
+
+/* 발주 수집: 받을 페이지 수 */
+.pagecount {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.pagecount input {
+  font: inherit;
+  width: 64px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--fg);
+}
+
+/* 수집 통계 */
+.statsnav {
+  margin-left: 12px;
+  padding: 8px 12px;
+  font-size: 14px;
+}
+.statstable {
+  min-width: 900px;
+}
+.statstable th,
+.statstable td {
+  padding: 7px 10px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.statstable .statsname {
+  max-width: 190px;
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.statsrow.first td {
+  border-top: 2px solid var(--line);
+}
+.statsgroup th {
+  background: var(--hover);
+  color: var(--fg);
+}
+.statstable .statscheck {
+  color: var(--accent);
+  font-weight: 600;
+}
+.statsbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.statsbar select {
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--fg);
+}

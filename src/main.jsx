@@ -19,6 +19,8 @@ import { Charts, counts } from "./Charts";
 import Products from "./Products.jsx";
 import Admin from "./Admin.jsx";
 import { Logins, loginError } from "./Logins.jsx";
+import { CollectStats } from "./CollectStats.jsx";
+import { PageCount } from "./PageCount.jsx";
 import { BatchCollect } from "./BatchCollect.jsx";
 import { CLOUD, LOCAL_APP, local, localState } from "./local";
 import { buildIndex, matchDetail } from "./match";
@@ -858,6 +860,15 @@ function Sidebar({
             {L.sections.collectGroup}
           </button>
         )}
+        {admin && collectOpen && (
+          <button
+            className="nav statsnav"
+            aria-current={view === "collectStats" ? "page" : undefined}
+            onClick={() => setView("collectStats")}
+          >
+            {L.sections.collectStats}
+          </button>
+        )}
         {collects.length > 0 &&
           collectOpen &&
           loginNos.map((no) => (
@@ -938,6 +949,7 @@ function App() {
   const [bridge, setBridge] = useState(""); // 웹에서 본 로컬 앱 상태(localState)
   const connected = extension && (!CLOUD || bridge === "ready");
   const [mode, setMode] = useState("download"); // 마지막으로 누른 수집 방식
+  const [pages, setPages] = useState(1); // 발주 수집에서 판매점마다 받을 페이지 수
   const [products, setProducts] = useState({});
   const pending = useRef(null);
   // 서버가 admin이라고 확인해 줄 때만 수집 관리 메뉴를 보여 준다(서버도 따로 막는다)
@@ -1119,7 +1131,7 @@ function App() {
     try {
       const collecting = action === "collect";
       if (collecting && connected) {
-        const done = await collectOne("orders", [], { mode });
+        const done = await collectOne("orders", [], { mode, pages });
         setMsg(done.msg);
         setError(done.error);
         return await publish();
@@ -1264,18 +1276,32 @@ function App() {
     if (no) setLogin(no);
     setView(key);
   }
-  const collectNames = (saved) =>
+  const allNames = (saved) =>
     [
       ...new Set([
         ...logins.flatMap((l) => l.stores.map((s) => s.name)),
         ...accounts.map((a) => storeName(a.id)).filter(Boolean),
         ...Object.keys(saved),
       ]),
-    ]
-      .filter(inLogin)
-      .sort((a, b) => (storeNo.get(a) ?? 1e6) - (storeNo.get(b) ?? 1e6));
+    ].sort((a, b) => (storeNo.get(a) ?? 1e6) - (storeNo.get(b) ?? 1e6));
+  const collectNames = (saved) => allNames(saved).filter(inLogin);
+  // 수집 통계: 로그인 ID별로 모든 판매점(등록되지 않은 것은 맨 뒤)
+  function statGroups() {
+    const names = allNames({ ...products, ...sales, ...stock });
+    return [...loginNos.filter(Boolean), 0]
+      .map((no) => ({
+        title: loginTitle(L, logins, no),
+        names: names.filter((n) => (storeLogin.get(n) || 0) === no),
+      }))
+      .filter((g) => g.names.length);
+  }
   // 한 항목을 수집하고 결과 문구를 돌려준다. stop: 로그인·연결 문제라 다음 항목도 못 하는 경우
-  async function collectOne(kind, only, { mode, period } = {}, prefix = "") {
+  async function collectOne(
+    kind,
+    only,
+    { mode, period, pages = 1 } = {},
+    prefix = "",
+  ) {
     const doing = {
       orders: "",
       goods: L.prod.collecting,
@@ -1317,13 +1343,17 @@ function App() {
             mode,
             only,
             id,
+            pages,
           );
         },
       );
       if (kind === "orders") {
         await refresh().catch(() => {});
         return {
-          error: "",
+          error: results
+            .filter((d) => d.pageError)
+            .map((d) => d.name + " · " + L.pages.failed(d.pageError))
+            .join("\n"),
           msg: results.some((d) => d.pkgOnly)
             ? L.pkgMatched(results)
             : results.some((d) => d.matchOnly)
@@ -1722,30 +1752,33 @@ function App() {
             {error}
           </p>
         )}
-        {CLOUD && admin && COLLECT.includes(view) && !connected && (
-          <section className="prodempty">
-            <p>
-              <b>{L.bridge.title}</b>
-            </p>
-            <p>
-              {!extension
-                ? L.bridge.extension
-                : bridge
-                  ? L.bridge[bridge]
-                  : L.bridge.checking}
-            </p>
-            {extension && bridge === "login" && (
-              <a
-                className="pick"
-                href={LOCAL_APP + "login"}
-                target="_blank"
-                rel="noopener"
-              >
-                {L.bridge.goLogin}
-              </a>
-            )}
-          </section>
-        )}
+        {CLOUD &&
+          admin &&
+          [...COLLECT, "collectStats"].includes(view) &&
+          !connected && (
+            <section className="prodempty">
+              <p>
+                <b>{L.bridge.title}</b>
+              </p>
+              <p>
+                {!extension
+                  ? L.bridge.extension
+                  : bridge
+                    ? L.bridge[bridge]
+                    : L.bridge.checking}
+              </p>
+              {extension && bridge === "login" && (
+                <a
+                  className="pick"
+                  href={LOCAL_APP + "login"}
+                  target="_blank"
+                  rel="noopener"
+                >
+                  {L.bridge.goLogin}
+                </a>
+              )}
+            </section>
+          )}
         {view === "admin" ? (
           <Admin
             {...{ L, lang }}
@@ -1801,6 +1834,14 @@ function App() {
                 >
                   {L.pick}
                 </button>
+                {connected && (
+                  <PageCount
+                    L={L}
+                    value={pages}
+                    onChange={setPages}
+                    disabled={!!busy}
+                  />
+                )}
                 <span className="hint" role="status">
                   {CLOUD && !connected
                     ? L.bridge.off
@@ -1833,8 +1874,8 @@ function App() {
                     msg ||
                     (connected
                       ? ko
-                        ? "지금 로그인된 ID의 판매점(半托管 제외)에서 각각 최신 100건까지 수집합니다."
-                        : "采集当前登录账号的店铺（排除半托管），各最多 100 条。"
+                        ? "지금 로그인된 ID의 판매점(半托管 제외)에서 수집합니다. 기본은 최신 100건(1페이지)입니다."
+                        : "采集当前登录账号的店铺（排除半托管），默认各采集最新 100 条（第 1 页）。"
                       : CLOUD
                         ? L.bridge.needed
                         : ko
@@ -1966,6 +2007,14 @@ function App() {
               setActive("store:" + name);
               setView("products");
             }}
+          />
+        ) : view === "collectStats" && admin ? (
+          <CollectStats
+            {...{ L, accounts, products, sales, stock, busy }}
+            groups={statGroups()}
+            alias={(name) => aliasOf(L, name)}
+            empties={emptyDays()}
+            ready={!CLOUD || connected}
           />
         ) : view === "collectBatch" ? (
           <BatchCollect

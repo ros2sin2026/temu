@@ -763,7 +763,8 @@ async function storeMenu(action, target) {
   return { names, current };
 }
 // exportIt=false: 목록만 100건으로 맞추고 내보내기는 누르지 않는다(매칭만 할 때)
-async function prepareExport(exportIt = true) {
+// page: 2 이상이면 지금 열린 목록에서 다음 페이지로 한 장 넘긴다. 더 없으면 { end: true }
+async function prepareExport(exportIt = true, page = 1) {
   const visible = (e) =>
     e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
   const find = (sel, label) =>
@@ -778,11 +779,87 @@ async function prepareExport(exportIt = true) {
     }
     throw Error("list");
   }
-  (await until(() => find("[role=tab],span,div,li,button", "全部"))).click();
-  await until(() => find("button", "导出列表数据"));
   const first = () => document.body.innerText.match(/FH\d{8,}/)?.[0];
-  await until(first);
+  const total = () =>
+    Number(document.body.innerText.match(/共有?\s*(\d+)\s*条(?!数据)/)?.[1]) ||
+    0;
+  const asking = () =>
+    document.body.innerText.match(/共\s*(\d+)\s*条数据[，,]\s*确认导出/)?.[1];
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (page > 1) {
+    if (total() && total() <= (page - 1) * 100) return { end: true };
+    // 앞 페이지의 내보내기 창이 남아 있으면 닫는다
+    for (let i = 0; i < 10; i++) {
+      const modal = [
+        ...document.querySelectorAll('[class*="modal" i],[role="dialog"]'),
+      ].find((e) => visible(e) && /导出|确认/.test(e.innerText || ""));
+      if (!modal && !asking()) break;
+      const close = [
+        ...(modal?.querySelectorAll(
+          '[class*="close" i],[aria-label*="关闭"]',
+        ) || []),
+      ].find(visible);
+      if (close) close.click();
+      else
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+      await sleep(400);
+    }
+    if (asking()) return { error: "pageDialog" };
+    // 표를 맨 위로 올려 첫 발송서가 바뀌는지로 페이지가 넘어갔는지 본다
+    const top = async () => {
+      window.scrollTo(0, 0);
+      for (const b of document.querySelectorAll("*"))
+        if (b.scrollTop && b.clientHeight > 200) b.scrollTop = 0;
+      await sleep(400);
+    };
+    await top();
+    const old = first();
+    const pager = [
+      ...document.querySelectorAll('[class*="pagination" i],[class*="PGT_" i]'),
+    ]
+      .filter(visible)
+      .sort((a, b) => b.innerText.length - a.innerText.length)[0];
+    const inPager = (sel) =>
+      [...(pager?.querySelectorAll(sel) || [])].filter(visible);
+    // 페이지 번호를 먼저 누르고, 번호가 안 보이면 다음 버튼을 누른다
+    const number = inPager("li,button,a,span,div").find(
+      (e) => (e.innerText || "").trim() === String(page),
+    );
+    const next =
+      number ||
+      inPager('[class*="next" i],[data-testid*="next" i]')[0] ||
+      [
+        ...document.querySelectorAll('[title="下一页"],[aria-label="下一页"]'),
+      ].find(visible);
+    const html = (pager?.outerHTML || "").slice(0, 8000);
+    if (!next) return { error: "pager", pager: html };
+    if (
+      next.disabled ||
+      next.getAttribute("aria-disabled") === "true" ||
+      /disabled/i.test(String(next.className))
+    )
+      return { end: true };
+    (next.querySelector("button,a") || next).click();
+    let moved = false;
+    for (let i = 0; i < 60 && !moved; i++) {
+      await sleep(250);
+      moved = !!first() && first() !== old;
+    }
+    if (!moved) return { error: "pageSame", pager: html };
+    await sleep(800);
+    await top();
+  } else {
+    (await until(() => find("[role=tab],span,div,li,button", "全部"))).click();
+    await until(() => find("button", "导出列表数据"));
+    await until(first);
+  }
+  // 이 페이지에 있어야 할 건수(마지막 페이지는 100건보다 적다)
+  const expected = () =>
+    Math.min((total() || page * 100) - (page - 1) * 100, 100);
   if (
+    page === 1 &&
     !find("span,div", "100") &&
     ![...document.querySelectorAll("input")].some(
       (e) => visible(e) && e.value === "100",
@@ -799,25 +876,10 @@ async function prepareExport(exportIt = true) {
       await new Promise((r) => setTimeout(r, 1500));
     }
   }
-  if (!exportIt) {
-    const total = Number(
-      document.body.innerText.match(/共有?\s*(\d+)\s*条(?!数据)/)?.[1],
-    );
-    return { first: first(), count: Math.min(total || 100, 100) };
-  }
+  if (!exportIt) return { first: first(), count: expected() };
   find("button", "导出列表数据").click();
-  const count = Number(
-    await until(
-      () =>
-        document.body.innerText.match(
-          /共\s*(\d+)\s*条数据[，,]\s*确认导出/,
-        )?.[1],
-    ),
-  );
-  const total = Number(
-    document.body.innerText.match(/共有?\s*(\d+)\s*条(?!数据)/)?.[1],
-  );
-  if (!first() || count !== Math.min(total || 100, 100)) throw Error("count");
+  const count = Number(await until(asking));
+  if (!first() || count !== expected()) return { error: "count · " + count };
   return { first: first(), count };
 }
 // Runs in the seller page. 발송서 행마다 화면에 보이는 상품·수량 정보를 원문 그대로 읽는다.
@@ -1158,7 +1220,9 @@ async function run(command, sender) {
       args,
     });
     if (!out?.result) throw Error(func.name);
-    if (func === storeMenu && out.result.error) throw Error(out.result.error);
+    if (out.result.pager) lastShape = { pager: out.result.pager }; // 페이지를 못 넘긴 화면
+    if ([storeMenu, prepareExport].includes(func) && out.result.error)
+      throw Error(out.result.error);
     return out.result;
   };
   const path = async () => {
@@ -1345,6 +1409,10 @@ async function run(command, sender) {
       command.skip || [],
       command.pkg !== false,
     );
+  // 이미 연 목록에서 다음 페이지로 넘긴다(판매점은 1페이지에서 확인했다)
+  if (action === "page") lastShape = null;
+  if (action === "page")
+    return inject(prepareExport, command.exportIt !== false, command.page);
   if (action !== "prepare" && action !== "visit") throw Error("action");
   let info = await inject(storeMenu, "switch", target);
   if (info.switching) {
@@ -1369,7 +1437,7 @@ async function run(command, sender) {
 const localApp = "http://127.0.0.1:4318";
 const webApp = "https://temu.ros2sin2026.workers.dev";
 const localPaths =
-  /^\/api\/(me|latest|log|accounts(\/(check|diag))?|chrome|details|sync|(products|sales)(\/watch)?|stock)$/;
+  /^\/api\/(me|latest|log|stats|accounts(\/(check|diag))?|chrome|details|sync|(products|sales)(\/watch)?|stock)$/;
 const calls = new Map(); // 답을 기다리는 요청
 async function callLocal(command) {
   const { action, call, path, method, headers, body, file } = command;

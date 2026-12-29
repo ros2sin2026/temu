@@ -17,6 +17,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { LOGIN_PAGE } from "./worker/login.js";
 import { upload } from "./upload.mjs";
 import { readSales, parseSales } from "./src/salesSheet.js";
+import { createdRange, productRange, savedFile } from "./src/stats.js";
 import { sameData } from "./src/salesDays.js";
 import { parseStock } from "./src/stockSheet.js";
 import { verifyStore } from "./src/verify.js";
@@ -319,6 +320,7 @@ async function latest() {
           file,
           at: collectedAt(file),
           rows: data.raw.length,
+          ...createdRange(data.raw), // 받은 발송서의 생성일 범위
           added,
           changed,
           total: rows.size,
@@ -539,6 +541,42 @@ async function stock() {
   }
   return out;
 }
+// 수집 통계: 지금까지 저장한 모든 수집본(최근 것부터). 못 읽는 파일은 rows 없이 남긴다
+async function stats() {
+  const events = ((await latest())?.accounts || []).flatMap((a) =>
+    a.history.map((h) => ({ kind: "orders", name: a.name, ...h })),
+  );
+  // read: 파일 내용 -> { rows, from, to }. 날짜가 없으면 파일 이름의 기간을 쓴다
+  const add = async (kind, dir, read) => {
+    for (const file of await readdir(dir)) {
+      const info = savedFile(file);
+      if (!info) continue;
+      const [from = "", to = from] = info.period.split("~");
+      const event = { kind, name: info.name, at: info.at, from, to, file };
+      try {
+        Object.assign(event, read(await readFile(join(dir, file)), info));
+      } catch {
+        event.rows = null;
+      }
+      events.push(event);
+    }
+  };
+  const lines = (bytes) => JSON.parse(bytes.toString("utf8")).rows.length;
+  await add("details", detailFolder, (b) => ({ rows: lines(b) }));
+  await add("goods", productFolder, (b) => {
+    const { items } = parseProducts(b);
+    return { rows: items.length, ...productRange(items) };
+  });
+  await add("sales", salesFolder, (b) => ({
+    rows: parseSales(b).items.length,
+  }));
+  // 재고는 화면을 읽은 순간의 자료라 수집한 날이 곧 자료의 날짜다
+  await add("stock", stockFolder, (b, { at }) => {
+    const day = at.slice(0, 10);
+    return { rows: lines(b), from: day, to: day };
+  });
+  return events.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+}
 async function saveStock(req) {
   const chunks = [];
   let size = 0;
@@ -710,7 +748,12 @@ async function save(tmp, store) {
     throw Error("Unexpected row count");
   // 계정이 뒤바뀐 파일은 저장하지 않는다
   const known = await knownStores();
-  const { name, matched } = verifyStore(data.raw, known, store?.name);
+  const { name, matched } = verifyStore(
+    data.raw,
+    known,
+    store?.name,
+    store?.page > 1,
+  );
   // 새 발송서도, 상태가 바뀐 발송서도 없으면 같은 내용을 또 저장하지 않는다
   const prev = known.get(name)?.status || new Map();
   const added = data.raw.filter((r) => !prev.has(r[0])).length;
@@ -847,6 +890,10 @@ const server = createServer(async (req, res) => {
       // 로그인 ID는 전화번호일 수 있어 목록도 관리자에게만 보인다
       if (path === "/api/accounts" && !isAdmin(req))
         return reply(401, { error: "login" });
+      if (path === "/api/stats" && req.method === "GET")
+        return isAdmin(req)
+          ? reply(200, await stats())
+          : reply(401, { error: "login" });
       if (path === "/api/accounts" && req.method === "GET")
         return reply(200, await logins());
       if (path === "/api/accounts" && req.method === "POST" && trusted) {
@@ -992,7 +1039,8 @@ const server = createServer(async (req, res) => {
               !/^FH\d{8,}$/.test(store.first) ||
               !Number.isInteger(store.count) ||
               store.count < 1 ||
-              store.count > 100
+              store.count > 100 ||
+              !(store.page === undefined || Number.isInteger(store.page))
             )
               return reply(400, {});
           }

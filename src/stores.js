@@ -67,6 +67,7 @@ export async function reportRead(result) {
   }).catch(() => {});
 }
 // known(name): 이미 包裹详情을 읽어 둔 FH 번호 목록(다시 열지 않음)
+// pages: 판매점마다 받을 페이지 수(1페이지 = 최신 100건)
 // mode: "download" 엑셀만 · "skc" 엑셀 + 목록 화면 상품·SKC · "sku" 여기에 包裹详情 SKU까지
 export async function collectStores(
   progress,
@@ -75,6 +76,7 @@ export async function collectStores(
   mode = "sku",
   only = [],
   login = "",
+  pages = 1,
 ) {
   note("수집 시작 · " + MODE[mode] + " · 판매자 센터 탭 여는 중");
   const { tabId, targets } = await openLogin(only, login);
@@ -142,44 +144,66 @@ export async function collectStores(
     return data;
   }
   const results = [];
-  const seen = new Set();
+  const seen = new Set(); // 이미 읽은 페이지의 첫 발송서(판매점·페이지가 안 바뀐 것을 잡는다)
   for (const name of targets) {
-    progress(results.length + 1 + "/" + targets.length, name);
-    note(
-      results.length +
-        1 +
-        "/" +
-        targets.length +
-        " · " +
-        name +
-        " · 판매점 전환·내보내기 준비",
-    );
-    // 매칭만: 엑셀은 받지 않고 목록 화면만 읽어 이미 저장된 발송서와 FH 번호로 연결한다
-    if (mode === "skcOnly" || mode === "skuOnly" || mode === "pkgOnly") {
-      const info = await send({ action: "visit", tabId, target: name });
-      if (seen.has(info.first)) throw Error("wrongStore");
-      seen.add(info.first);
-      results.push(
-        await readDetails(
-          name,
-          info.count,
-          mode !== "skcOnly",
-          { name, raw: [], matchOnly: true, pkgOnly: mode === "pkgOnly" },
-          mode === "pkgOnly",
-        ),
-      );
-      continue;
+    const n = results.length + 1 + "/" + targets.length;
+    note(n + " · " + name + " · 판매점 전환·내보내기 준비");
+    let all;
+    for (let page = 1; page <= pages; page++) {
+      progress(n, name + (pages > 1 ? " · " + page + "/" + pages + "p" : ""));
+      if (page > 1) note("  " + page + "페이지로 이동");
+      try {
+        const data = await onePage(name, page);
+        if (!data) {
+          note("  마지막 페이지까지 받음 · " + (page - 1) + "페이지");
+          break;
+        }
+        const ids = new Set(all?.raw.map((x) => x[0]));
+        if (data.raw.length && data.raw.every((x) => ids.has(x[0])))
+          throw Error("pageSame");
+        all = addPage(all, data);
+      } catch (e) {
+        // 뒤 페이지를 못 받아도 앞 페이지는 저장돼 있으므로 다음 판매점으로 넘어간다
+        if (page === 1) throw e;
+        note("  " + page + "페이지 실패 · " + e.message);
+        all.pageError = { page, error: e.message };
+        await reportRead({ step: "page", page, failed: e.message });
+        break;
+      }
     }
-    const info = await send({ action: "prepare", tabId, target: name });
-    if (seen.has(info.first)) throw Error("wrongStore");
+    results.push(all);
+  }
+  note("수집 완료 · " + results.length + "개 판매점");
+  return results;
+  // 한 페이지를 받아 저장한다. 그 페이지가 없으면 null
+  async function onePage(name, page) {
+    const matchOnly = ["skcOnly", "skuOnly", "pkgOnly"].includes(mode);
+    const info = await send(
+      page > 1
+        ? { action: "page", tabId, page, exportIt: !matchOnly }
+        : { action: matchOnly ? "visit" : "prepare", tabId, target: name },
+    );
+    if (info.end) return null;
+    if (seen.has(info.first)) throw Error(page > 1 ? "pageSame" : "wrongStore");
     seen.add(info.first);
+    // 매칭만: 엑셀은 받지 않고 목록 화면만 읽어 이미 저장된 발송서와 FH 번호로 연결한다
+    if (matchOnly)
+      return readDetails(
+        name,
+        info.count,
+        mode !== "skcOnly",
+        { name, raw: [], matchOnly: true, pkgOnly: mode === "pkgOnly" },
+        mode === "pkgOnly",
+      );
     const controller = new AbortController();
     try {
       const res = await local("/api/chrome", {
         method: "POST",
         headers: {
           "X-Temu": "1",
-          "X-Temu-Store": encodeURIComponent(JSON.stringify({ name, ...info })),
+          "X-Temu-Store": encodeURIComponent(
+            JSON.stringify({ name, ...info, page }),
+          ),
         },
         signal: controller.signal,
       });
@@ -197,18 +221,32 @@ export async function collectStores(
       if (data?.name !== name) throw Error("file");
       if (!data.unchanged) save(data); // 바뀐 것이 없으면 저장하지 않았다
       // 같은 화면의 표에서 발송서별 상품·수량을 읽어 따로 저장한다(실패해도 수집은 계속)
-      if (mode === "download") {
-        results.push(data);
-        continue;
-      }
-      await readDetails(name, data.raw.length, mode === "sku", data);
-      results.push(data);
+      return mode === "download"
+        ? data
+        : await readDetails(name, data.raw.length, mode === "sku", data);
     } finally {
       controller.abort();
     }
   }
-  note("수집 완료 · " + results.length + "개 판매점");
-  return results;
+}
+// 판매점 하나의 페이지별 결과를 합친다
+function addPage(all, data) {
+  if (!all) return { ...data, pages: 1 };
+  const out = { ...all, pages: all.pages + 1 };
+  out.raw = [...all.raw, ...data.raw];
+  out.unchanged = all.unchanged && data.unchanged;
+  if (all.missing || data.missing)
+    out.missing = [...(all.missing || []), ...(data.missing || [])];
+  for (const k of [
+    "added",
+    "changed",
+    "details",
+    "wrongShop",
+    "read",
+    "expected",
+  ])
+    if (k in all || k in data) out[k] = (all[k] || 0) + (data[k] || 0);
+  return out;
 }
 
 // 상품 기본정보: 판매점마다 상품 목록(agentseller goods/list)에서 下载查询结果로 엑셀을 받는다.

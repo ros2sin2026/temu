@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { PageCount } from "./PageCount.jsx";
 import DateInput from "./DateInput.jsx";
 
 const KINDS = [
@@ -27,6 +28,7 @@ export function BatchCollect({
   const [kinds, setKinds] = useState(KINDS.map(([k]) => k));
   const [off, setOff] = useState([]); // 체크를 푼 판매점
   const [mode, setMode] = useState("skc");
+  const [pages, setPages] = useState(1);
   const [range, setRange] = useState({ start: ago(7), end: ago(1) });
   const chosen = names.filter((n) => !off.includes(n));
   const days = (Date.parse(range.end) - Date.parse(range.start)) / 86400000 + 1;
@@ -61,6 +63,9 @@ export function BatchCollect({
                     </option>
                   ))}
                 </select>
+              )}
+              {kind === "orders" && kinds.includes(kind) && (
+                <PageCount L={L} value={pages} onChange={setPages} />
               )}
               {kind === "sales" && kinds.includes(kind) && (
                 <span className="dates">
@@ -105,7 +110,7 @@ export function BatchCollect({
             onCollect(
               KINDS.map(([k]) => k).filter((k) => kinds.includes(k)),
               chosen,
-              { mode, period: { preset: "", daily: true, ...range } },
+              { mode, pages, period: { preset: "", daily: true, ...range } },
             )
           }
         >

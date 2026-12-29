@@ -19,8 +19,13 @@ try {
     });
     assert.equal(res.status(), 401);
   }
+  const hidden = await p.request.get(app + "/api/stats", {
+    headers: { "X-Temu": "1" },
+  });
+  assert.equal(hidden.status(), 401);
   await p.goto(app);
   await p.waitForSelector(".topbar .account");
+  assert.equal(await p.locator(".statsnav").count(), 0);
   assert.equal(await p.locator(".collects").count(), 0);
   await p.goto(app + "/login");
   await p.getByLabel("아이디").fill("admin");
@@ -141,6 +146,35 @@ try {
   );
   await p.getByRole("button", { name: "직접 선택" }).click();
   assert.equal(await p.locator('.salesbar input[type="date"]').count(), 2);
+  // 수집 통계: 판매점별 현황과 모든 수집 내역. 종류로 거를 수 있다
+  await p.locator(".side .statsnav").click();
+  assert.equal(await p.locator(".pagehead h2").innerText(), "수집 통계");
+  await p.locator(".statslog tbody tr").first().waitFor();
+  assert.equal(await p.locator(".statstable .statsrow").count(), 12);
+  assert.ok(
+    (await p.locator(".statstable").innerText()).includes(
+      "발송서 " + sizes[1] + "건",
+    ),
+  );
+  // 상품 줄에도 등록일 범위가 날짜로 나온다
+  const goods = p.locator(".statsrow", { hasText: "등록일" }).first();
+  for (const n of [1, 2])
+    assert.match(
+      await goods
+        .locator("td.mono")
+        .nth(n - 1)
+        .innerText(),
+      /^\d{4}-\d\d-\d\d$/,
+    );
+  await p.locator(".statsbar").getByRole("button", { name: "재고" }).click();
+  assert.deepEqual(
+    [
+      ...new Set(
+        await p.locator(".statslog tbody tr td:nth-child(3)").allTextContents(),
+      ),
+    ],
+    ["재고"],
+  );
   // 일괄 수집: 항목과 판매점을 체크한 만큼 버튼에 표시한다(확장 프로그램이 없으면 꺼짐)
   await p.locator(".side .collects .nav", { hasText: "일괄 수집" }).click();
   await p.getByRole("checkbox", { name: "매출 수집" }).uncheck();

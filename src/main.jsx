@@ -19,6 +19,7 @@ import { Charts, counts } from "./Charts";
 import Products from "./Products.jsx";
 import Admin from "./Admin.jsx";
 import { Logins, loginError } from "./Logins.jsx";
+import { AccountPick } from "./AccountPick.jsx";
 import { CollectStats } from "./CollectStats.jsx";
 import { PageCount } from "./PageCount.jsx";
 import { BatchCollect } from "./BatchCollect.jsx";
@@ -255,6 +256,15 @@ const loginTitle = (L, logins, no) =>
   no
     ? L.alias(no) + (logins[no - 1] ? "(" + logins[no - 1].id + ")" : "")
     : L.thA;
+// 판매점을 로그인 ID별로 묶는다: [[번호, [판매점 id]]]. 등록되지 않은 자료(직접 올린 파일 등)는 맨 뒤(0)
+function groupByLogin(accounts) {
+  const groups = new Map();
+  for (const { id } of accounts) {
+    const no = storeLogin.get(storeName(id)) ?? 0;
+    groups.set(no, [...(groups.get(no) || []), id]);
+  }
+  return [...groups].sort(([a], [b]) => (a || Infinity) - (b || Infinity));
+}
 // 상품 수집: 판매점별 상품 기본정보를 下载查询结果로 받는 화면
 function GoodsCollect({
   L,
@@ -735,16 +745,7 @@ function Sidebar({
   setLogin,
 }) {
   const rows = matching("a");
-  // 로그인 ID별 묶음. 등록되지 않은 자료(직접 올린 파일 등)는 맨 뒤에 둔다
-  const groups = new Map();
-  for (const { id } of accounts) {
-    const no = storeLogin.get(storeName(id)) ?? 0;
-    groups.set(no, [...(groups.get(no) || []), id]);
-  }
-  if (!groups.size) groups.set(0, []);
-  const loginGroups = [...groups].sort(
-    ([a], [b]) => (a || Infinity) - (b || Infinity),
-  );
+  const loginGroups = accounts.length ? groupByLogin(accounts) : [[0, []]];
   // 항목 메뉴는 화살표로만 여닫는다. 항목 전환은 본문 위쪽 탭에서도 할 수 있다.
   const [expanded, setExpanded] = useState([]),
     [folded, setFolded] = useState([]), // 접은 로그인 묶음
@@ -1272,8 +1273,9 @@ function App() {
   const inLogin = (name) => !login || (storeLogin.get(name) ?? login) === login;
   // 조회 화면에서 수집 화면으로 갈 때는 보고 있던 판매점의 폴더를 연다
   function goCollect(key) {
-    const no = active.length === 1 && storeLogin.get(storeName(active[0]));
-    if (no) setLogin(no);
+    const nos = new Set(active.map((id) => storeLogin.get(storeName(id))));
+    const [no] = nos;
+    if (nos.size === 1 && no) setLogin(no);
     setView(key);
   }
   const allNames = (saved) =>
@@ -1598,6 +1600,22 @@ function App() {
         : accounts.length
           ? L.all
           : "";
+  // 계정(로그인 ID)별로 보거나 합쳐 보기. 계정 단위로 골랐으면 제목에 계정 이름을 쓴다
+  const loginGroups = groupByLogin(accounts).map(([no, ids]) => ({
+    no,
+    ids,
+    title: no ? loginTitle(L, logins, no) : L.acctPick.other,
+  }));
+  const pickedGroups = loginGroups.filter((g) =>
+    g.ids.every((id) => active.includes(id)),
+  );
+  const groupTitle =
+    can("accounts") &&
+    active.length > 0 &&
+    pickedGroups.flatMap((g) => g.ids).length === active.length
+      ? pickedGroups.map((g) => g.title).join(" + ") +
+        (active.length === 1 ? " · " + labels.a[active[0]] : "")
+      : "";
   if (!role) return null; // 권한을 확인하기 전에는 메뉴를 그리지 않는다
   return (
     <div
@@ -1692,7 +1710,8 @@ function App() {
                 ? (collects.includes(view) && login
                     ? loginTitle(L, logins, login) + " · "
                     : "") + (L.sections[view] || L.title)
-                : (active.length === 1 && aliasOf(L, scopeName)
+                : groupTitle ||
+                  (active.length === 1 && aliasOf(L, scopeName)
                     ? aliasOf(L, scopeName) + " · "
                     : "") + (scopeName || L.sections[view])}
             </h2>
@@ -1724,6 +1743,13 @@ function App() {
             fixed={me.langOnly}
           />
         </div>
+        {!noScope && can("accounts") && loginGroups.length > 1 && (
+          <AccountPick
+            {...{ L, active }}
+            groups={loginGroups}
+            onPick={(ids) => setSel((prev) => ({ ...prev, a: ids }))}
+          />
+        )}
         {!noScope && (
           <div className="vtabs" role="tablist" aria-label={scopeName}>
             {views.map((key) => (

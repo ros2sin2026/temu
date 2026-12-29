@@ -548,6 +548,15 @@ export const I18N = {
       "엑셀 읽기 모듈을 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 페이지를 새로 고쳐 주세요.",
     errRead: "파일을 읽지 못했습니다. 다시 선택해 주세요.",
     alias: (no) => "계정" + no,
+    acctPick: {
+      title: "계정 선택",
+      all: "전체 합쳐 보기",
+      other: "미등록 자료",
+      stores: (n) => `판매점 ${n}개`,
+      only: (name) => `${name}만 보기`,
+      merge: (name) => `${name} 합쳐 보기`,
+      hint: "이름을 누르면 그 계정만, 체크하면 합쳐서 봅니다.",
+    },
     prod: {
       upload: "상품 엑셀 올리기",
       collect: "상품 정보 수집",
@@ -1163,6 +1172,15 @@ export const I18N = {
     errLib: "无法加载 Excel 读取模块，请检查网络连接后刷新页面。",
     errRead: "无法读取文件，请重新选择。",
     alias: (no) => "账号" + no,
+    acctPick: {
+      title: "选择账号",
+      all: "全部合并",
+      other: "未登记数据",
+      stores: (n) => `${n} 家店铺`,
+      only: (name) => `只看 ${name}`,
+      merge: (name) => `合并查看 ${name}`,
+      hint: "点击名称只看该账号，勾选可合并查看。",
+    },
     prod: {
       upload: "上传商品 Excel",
       collect: "采集商品信息",

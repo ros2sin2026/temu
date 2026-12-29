@@ -1153,6 +1153,53 @@ th button[data-dir="-1"]::after {
   margin: 0;
   overflow-wrap: anywhere;
 }
+/* 계정(로그인 ID) 선택: 이름은 그 계정만, 체크는 합쳐 보기 */
+.acctpick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+.acctpick button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: 0;
+  background: none;
+  padding: 7px 12px;
+}
+.acctpick .acctall,
+.acctchip {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--muted);
+}
+.acctchip {
+  display: inline-flex;
+  align-items: center;
+  padding-left: 10px;
+}
+.acctchip button {
+  padding-left: 8px;
+}
+.acctchip small {
+  margin-left: 6px;
+  font-weight: 400;
+}
+.acctchip[data-on="true"] {
+  color: var(--fg);
+  border-color: var(--bar);
+}
+.acctpick button[aria-pressed="true"] {
+  font-weight: 700;
+}
+.acctpick .acctall[aria-pressed="true"] {
+  color: var(--accent-fg);
+  background: var(--accent);
+  border-color: var(--accent);
+}
 .vtabs {
   display: flex;
   gap: 4px;

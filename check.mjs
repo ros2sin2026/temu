@@ -156,6 +156,29 @@ try {
       "발송서 " + sizes[1] + "건",
     ),
   );
+  // 판매점별 수치: 지표마다 도표 하나, 표에는 판매점마다 한 줄과 합계
+  assert.equal(await p.locator(".statscharts .panel").count(), 6);
+  assert.equal(await p.locator(".statscharts .hrow").count(), 18);
+  assert.equal(await p.locator(".numberstable tbody tr").count(), 3);
+  // 도표마다 원형·막대·선형으로 바꾸고, 다시 열어도 고른 형태가 남는다
+  const chart = p.locator('[data-chart="sku"]');
+  await chart.getByRole("button", { name: "원형" }).click();
+  assert.equal(await chart.locator(".storepie path").count(), 3);
+  await chart.getByRole("button", { name: "선형" }).click();
+  assert.equal(await chart.locator("polyline").count(), 3);
+  assert.equal(await p.locator(".statscharts .hrow").count(), 15);
+  await p.locator(".side .tab").first().click();
+  await p.locator(".side .statsnav").click();
+  assert.equal(await chart.locator("polyline").count(), 3);
+  await chart.getByRole("button", { name: "막대" }).click();
+  await p.locator(".statslog tbody tr").first().waitFor();
+  assert.equal(
+    await p
+      .locator(".numberstable tbody tr td:nth-child(5)")
+      .first()
+      .innerText(),
+    String(sizes[1]),
+  );
   // 상품 줄에도 등록일 범위가 날짜로 나온다
   const goods = p.locator(".statsrow", { hasText: "등록일" }).first();
   for (const n of [1, 2])
@@ -175,6 +198,16 @@ try {
     ],
     ["재고"],
   );
+  // 예전 서버(내역 기능 없음)여도 재고의 수집일은 나오고, 이유를 알려 준다
+  await p.route("**/api/stats", (r) => r.fulfill({ status: 404, body: "{}" }));
+  await p.locator(".side .tab").first().click();
+  await p.locator(".side .statsnav").click();
+  await p.locator('.main [role="alert"], [role="alert"]').first().waitFor();
+  assert.match(
+    await p.locator(".statsrow", { hasText: "수집일" }).first().innerText(),
+    /\d{4}-\d\d-\d\d/,
+  );
+  await p.unroute("**/api/stats");
   // 일괄 수집: 항목과 판매점을 체크한 만큼 버튼에 표시한다(확장 프로그램이 없으면 꺼짐)
   await p.locator(".side .collects .nav", { hasText: "일괄 수집" }).click();
   await p.getByRole("checkbox", { name: "매출 수집" }).uncheck();

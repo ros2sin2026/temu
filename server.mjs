@@ -17,7 +17,12 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { LOGIN_PAGE } from "./worker/login.js";
 import { upload } from "./upload.mjs";
 import { readSales, parseSales } from "./src/salesSheet.js";
-import { createdRange, productRange, savedFile } from "./src/stats.js";
+import {
+  createdRange,
+  productRange,
+  savedFile,
+  stockSum,
+} from "./src/stats.js";
 import { sameData } from "./src/salesDays.js";
 import { parseStock } from "./src/stockSheet.js";
 import { verifyStore } from "./src/verify.js";
@@ -573,7 +578,8 @@ async function stats() {
   // 재고는 화면을 읽은 순간의 자료라 수집한 날이 곧 자료의 날짜다
   await add("stock", stockFolder, (b, { at }) => {
     const day = at.slice(0, 10);
-    return { rows: lines(b), from: day, to: day };
+    const { items } = parseStock(JSON.parse(b.toString("utf8")));
+    return { rows: items.length, from: day, to: day, stock: stockSum(items) };
   });
   return events.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }

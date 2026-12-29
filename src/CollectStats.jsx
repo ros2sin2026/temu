@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { local } from "./local";
-import { createdRange, dayRuns, productRange, salesRange } from "./stats";
+import { StoreNumbers } from "./StoreNumbers.jsx";
+import {
+  createdRange,
+  dayRuns,
+  productRange,
+  salesRange,
+  savedFile,
+} from "./stats";
 
 const KINDS = ["orders", "details", "goods", "sales", "stock"];
 const PAGE = 50;
@@ -53,8 +60,14 @@ export function CollectStats({
   function coverage(name, k) {
     const list = (events || []).filter((e) => e.name === name && e.kind === k);
     const row = { from: "", to: "", amount: "", detail: "", check: "" };
-    row.at = list[0]?.at || "";
-    row.times = list.length;
+    // 내역을 못 받아도(예전 서버) 최근 자료의 파일 이름에서 수집 시각을 안다
+    const file = {
+      goods: products[name]?.file,
+      sales: sales[name]?.at(-1)?.file,
+      stock: stock[name]?.file,
+    }[k];
+    row.at = list[0]?.at || savedFile(file || "")?.at || "";
+    row.times = events ? list.length : null;
     if (k === "orders") {
       const a = accounts.find((x) => x.id === "store:" + name);
       if (a?.raw.length) {
@@ -107,6 +120,10 @@ export function CollectStats({
   return (
     <>
       {error && <p role="alert">{error}</p>}
+      <StoreNumbers
+        {...{ T, groups, alias, accounts, products, sales, stock, events }}
+        label={L.thA}
+      />
       <section className="acctlist">
         <h3>{T.coverage}</h3>
         <div className="tablebox">
@@ -161,7 +178,7 @@ export function CollectStats({
                             <span className="dim">{T.ago(ago(r.at))}</span>
                           )}
                         </td>
-                        <td className="mono">{r.times}</td>
+                        <td className="mono">{r.times ?? "–"}</td>
                         <td className="statscheck">
                           {r.none ? T.none : r.check}
                         </td>
@@ -205,7 +222,7 @@ export function CollectStats({
           </div>
         </div>
         {!rows.length ? (
-          <p className="dim">{events || error ? T.empty : T.loading}</p>
+          <p className="dim">{error || (events ? T.empty : T.loading)}</p>
         ) : (
           <div className="tablebox">
             <table className="histtable statslog">

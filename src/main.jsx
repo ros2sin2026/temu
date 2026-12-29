@@ -1290,6 +1290,7 @@ function App() {
     const names = allNames({ ...products, ...sales, ...stock });
     return [...loginNos.filter(Boolean), 0]
       .map((no) => ({
+        no,
         title: loginTitle(L, logins, no),
         names: names.filter((n) => (storeLogin.get(n) || 0) === no),
       }))

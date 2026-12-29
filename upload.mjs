@@ -18,8 +18,10 @@ export async function upload(texts, { CLOUD_URL, ADMIN_PASSWORD }, log) {
   const { accounts = [] } = JSON.parse(texts.latest);
   const without = (withHistory) =>
     JSON.stringify({
-      accounts: accounts.map(({ name, file, history }) => ({
+      accounts: accounts.map(({ name, no, login, file, history }) => ({
         name,
+        no,
+        login,
         file,
         raw: [],
         dup: 0,

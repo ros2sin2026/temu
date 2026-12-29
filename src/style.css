@@ -266,7 +266,8 @@ h1 {
   font-size: 13px;
   color: var(--muted);
 }
-.aname {
+.aname,
+.loginid {
   font: inherit;
   width: 220px;
   max-width: 100%;
@@ -2315,4 +2316,56 @@ button.pair .name,
 .gapbar {
   justify-content: space-between;
   margin-top: 12px;
+}
+
+/* 수집 관리: 로그인 ID별 폴더 */
+.collectlogin .navhead {
+  width: 100%;
+  margin: 2px 0;
+}
+/* 일괄 수집 */
+.batch {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+}
+.batch fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.batch legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.batchkinds {
+  flex-direction: column;
+}
+.batchkinds > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.batch select {
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--fg);
+}
+.batchlog td {
+  white-space: pre-line;
+}
+.batchlog .bad {
+  color: var(--accent);
+  font-weight: 600;
 }

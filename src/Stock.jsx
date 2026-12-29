@@ -40,7 +40,7 @@ export function StockCollect({
           {busy === "stock"
             ? S.collecting
             : all
-              ? L.prod.collectAll
+              ? L.prod.collectAll(names.length)
               : L.prod.collectSome(chosen.length)}
         </button>
         <p className="dim">{connected ? S.hint : S.needsExt}</p>

@@ -18,23 +18,30 @@ import { normalize, statusKeys, cls, STATUS_ORDER } from "./model";
 import { Charts, counts } from "./Charts";
 import Products from "./Products.jsx";
 import Admin from "./Admin.jsx";
+import { Logins, loginError } from "./Logins.jsx";
+import { BatchCollect } from "./BatchCollect.jsx";
 import { CLOUD, LOCAL_APP, local, localState } from "./local";
 import { buildIndex, matchDetail } from "./match";
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./style.css";
 
-const storeOrder = ["zhoucun", "zibo", "fuyuan"];
+// 판매점 이름 -> 계정 번호. account 폴더에 등록된 값을 서버가 자료와 함께 보내 준다
+const storeNo = new Map();
+const storeLogin = new Map(); // 판매점 이름 -> 몇 번째 로그인 ID인지(1부터)
+const setStoreNo = (stores) => {
+  for (const { name, no, login } of stores) {
+    if (no) storeNo.set(name, no);
+    if (login) storeLogin.set(name, login);
+  }
+};
 const storeName = (id) => (id.startsWith("store:") ? id.slice(6) : null);
-// 사용자가 부르는 계정 번호(예: ZhouCun → 계정1)
+// 사용자가 부르는 계정 번호(예: 계정1)
 export function aliasOf(L, name) {
-  return L.alias[(name || "").trim().toLowerCase().split(/\s+/)[0]] || "";
+  const no = storeNo.get(name);
+  return no ? L.alias(no) : "";
 }
 function accountRank(account) {
-  const name = account.id.startsWith("store:")
-    ? account.id.slice(6)
-    : account.name;
-  const index = storeOrder.indexOf(name.trim().toLowerCase().split(/\s+/)[0]);
-  return index < 0 ? storeOrder.length : index;
+  return storeNo.get(storeName(account.id)) ?? 1e6;
 }
 
 // 발주 표의 상품 칸: 모든 계정이 같은 모양(출처 표시 · 상품명 한 줄 · 옵션 한 줄).
@@ -234,8 +241,19 @@ function Table({
 const FEATURES = ["accounts", "collection", "export"]; // 메뉴 말고 켜고 끌 수 있는 기능
 const ITEMS = ["orders", "inventory", "products", "sales"];
 // 수집 관리 아래 메뉴: 발주 수집(기존 수집 관리) · 상품 수집 · 매출 수집
-const COLLECT = ["collection", "collectGoods", "collectSales", "collectStock"];
-// 상품 수집: 3개 판매점 상품 기본정보를 下载查询结果로 받는 화면
+const COLLECT = [
+  "collection",
+  "collectGoods",
+  "collectSales",
+  "collectStock",
+  "collectBatch",
+];
+// 로그인 묶음 제목: 계정1(로그인 ID). ID는 관리자에게만 있고, 없으면 번호만 보인다
+const loginTitle = (L, logins, no) =>
+  no
+    ? L.alias(no) + (logins[no - 1] ? "(" + logins[no - 1].id + ")" : "")
+    : L.thA;
+// 상품 수집: 판매점별 상품 기본정보를 下载查询结果로 받는 화면
 function GoodsCollect({
   L,
   products,
@@ -272,7 +290,7 @@ function GoodsCollect({
           {busy === "goods"
             ? P.collecting
             : chosen.length === names.length
-              ? P.collectAll
+              ? P.collectAll(names.length)
               : P.collectSome(chosen.length)}
         </button>
         <p className="dim">{connected ? P.collectHint : P.collectNeedsExt}</p>
@@ -489,7 +507,7 @@ function SalesCollect({ L, sales, connected, busy, names, onCollect }) {
           {busy === "sales"
             ? S.collecting
             : chosen.length === names.length
-              ? S.collectAll
+              ? S.collectAll(names.length)
               : S.collectSome(chosen.length)}
         </button>
         <p className="dim dailynote">
@@ -709,12 +727,27 @@ function Sidebar({
   views,
   can,
   admin,
+  logins,
+  loginNos,
+  login,
+  setLogin,
 }) {
   const rows = matching("a");
+  // 로그인 ID별 묶음. 등록되지 않은 자료(직접 올린 파일 등)는 맨 뒤에 둔다
+  const groups = new Map();
+  for (const { id } of accounts) {
+    const no = storeLogin.get(storeName(id)) ?? 0;
+    groups.set(no, [...(groups.get(no) || []), id]);
+  }
+  if (!groups.size) groups.set(0, []);
+  const loginGroups = [...groups].sort(
+    ([a], [b]) => (a || Infinity) - (b || Infinity),
+  );
   // 항목 메뉴는 화살표로만 여닫는다. 항목 전환은 본문 위쪽 탭에서도 할 수 있다.
   const [expanded, setExpanded] = useState([]),
-    [listOpen, setListOpen] = useState(true),
-    [collectOpen, setCollectOpen] = useState(true);
+    [folded, setFolded] = useState([]), // 접은 로그인 묶음
+    [collectOpen, setCollectOpen] = useState(true),
+    [shut, setShut] = useState([]); // 접은 수집 폴더
   const toggle = (id) =>
     setExpanded((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -790,24 +823,32 @@ function Sidebar({
       <h1>{L.title}</h1>
       <nav aria-label={L.title}>
         {views.length > 0 && scope("")}
-        {can("accounts") && views.length > 0 && (
-          <>
-            <button
-              className="navhead"
-              aria-expanded={listOpen}
-              onClick={() => setListOpen(!listOpen)}
-            >
-              {L.thA}
-              <span className="n">{accounts.length}</span>
-            </button>
-            {listOpen && (
-              <div className="accts">
-                {!accounts.length && <p className="navempty">{L.noLoaded}</p>}
-                {accounts.map(({ id }) => scope(id))}
-              </div>
-            )}
-          </>
-        )}
+        {can("accounts") &&
+          views.length > 0 &&
+          loginGroups.map(([no, list]) => (
+            <React.Fragment key={"login" + no}>
+              <button
+                className="navhead"
+                aria-expanded={!folded.includes(no)}
+                onClick={() =>
+                  setFolded((prev) =>
+                    prev.includes(no)
+                      ? prev.filter((x) => x !== no)
+                      : [...prev, no],
+                  )
+                }
+              >
+                {loginTitle(L, logins, no)}
+                <span className="n">{list.length}</span>
+              </button>
+              {!folded.includes(no) && (
+                <div className="accts">
+                  {!list.length && <p className="navempty">{L.noLoaded}</p>}
+                  {list.map((id) => scope(id))}
+                </div>
+              )}
+            </React.Fragment>
+          ))}
         {collects.length > 0 && (
           <button
             className="navhead sep"
@@ -817,20 +858,46 @@ function Sidebar({
             {L.sections.collectGroup}
           </button>
         )}
-        {collects.length > 0 && collectOpen && (
-          <div className="items collects">
-            {collects.map((key) => (
-              <button
-                key={key}
-                className="nav"
-                aria-current={view === key ? "page" : undefined}
-                onClick={() => setView(key)}
-              >
-                {L.sections[key]}
-              </button>
-            ))}
-          </div>
-        )}
+        {collects.length > 0 &&
+          collectOpen &&
+          loginNos.map((no) => (
+            <div className="collectlogin" key={no}>
+              {no > 0 && (
+                <button
+                  className="navhead"
+                  aria-expanded={!shut.includes(no)}
+                  onClick={() =>
+                    setShut((prev) =>
+                      prev.includes(no)
+                        ? prev.filter((x) => x !== no)
+                        : [...prev, no],
+                    )
+                  }
+                >
+                  {loginTitle(L, logins, no)}
+                </button>
+              )}
+              {!shut.includes(no) && (
+                <div className="items collects">
+                  {collects.map((key) => (
+                    <button
+                      key={key}
+                      className="nav"
+                      aria-current={
+                        view === key && login === no ? "page" : undefined
+                      }
+                      onClick={() => {
+                        setLogin(no);
+                        setView(key);
+                      }}
+                    >
+                      {L.sections[key]}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
         {admin && (
           <button
             className="nav adminnav"
@@ -990,6 +1057,7 @@ function App() {
     setActive(id === "auto" ? id : "");
   }
   function mergeStores(items) {
+    setStoreNo(items);
     setAccounts((prev) => {
       const next = prev.filter(
         (a) =>
@@ -1044,54 +1112,6 @@ function App() {
       );
     }
   }
-  async function batch(mode) {
-    let step = ko ? "판매점 5개 확인 중" : "正在检查 5 家店铺";
-    setMsg(step);
-    try {
-      const results = await navigator.locks.request(
-        "temu-collect",
-        { ifAvailable: true },
-        (lock) => {
-          if (!lock) throw Error("busy");
-          return collectStores(
-            (i, name) => {
-              step = i + "/3 · " + name;
-              setMsg(step);
-            },
-            (item) => mergeStores([item]),
-            (name) =>
-              Object.entries(
-                accounts.find((a) => a.id === "store:" + name)?.details || {},
-              )
-                .filter(([, d]) => d.pkg)
-                .map(([fh]) => fh),
-            mode,
-          );
-        },
-      );
-      await refresh().catch(() => {});
-      setMsg(
-        results.some((d) => d.pkgOnly)
-          ? L.pkgMatched(results)
-          : results.some((d) => d.matchOnly)
-            ? L.matchedOnly(results)
-            : L.collected(results),
-      );
-    } catch (e) {
-      note("수집 중단 · " + step + " · " + e.message);
-      setMsg("");
-      setError(
-        step +
-          " · " +
-          (ko
-            ? "수집 중단. 로그인과 계정 전환 메뉴를 확인하세요. 완료한 자료는 유지됩니다."
-            : "采集停止，请检查登录和切换店铺菜单。已保存成功的数据。") +
-          " (" +
-          (L.orderErrors[e.message] || e.message) +
-          ")",
-      );
-    }
-  }
   async function load(action, mode = "download") {
     setBusy(action);
     setError("");
@@ -1099,7 +1119,9 @@ function App() {
     try {
       const collecting = action === "collect";
       if (collecting && connected) {
-        await batch(mode);
+        const done = await collectOne("orders", [], { mode });
+        setMsg(done.msg);
+        setError(done.error);
         return await publish();
       }
       if (collecting && CLOUD) return;
@@ -1207,115 +1229,189 @@ function App() {
   useEffect(() => {
     loadStock();
   }, []);
-  async function collectStockNow(only) {
-    let step = "";
-    setBusy("stock");
-    setError("");
-    try {
-      const results = await navigator.locks.request(
-        "temu-collect",
-        { ifAvailable: true },
-        (lock) => {
-          if (!lock) throw Error("busy");
-          return collectStock((i, name) => {
-            step = i + " · " + name;
-            setMsg(step + " · " + L.stockV.collecting);
-          }, only);
-        },
-      );
-      await loadStock(local);
-      const ok = results.filter((r) => !r.error);
-      setMsg(ok.length ? L.stockV.collected(ok) : "");
-      setError(
-        results
-          .filter((r) => r.error)
-          .map((r) => r.name + " · " + L.prod.collectFailed(r.error))
-          .join("\n"),
-      );
-    } catch (e) {
-      note("재고 수집 중단 · " + step + " · " + e.message);
-      setMsg("");
-      setError((step ? step + " · " : "") + L.prod.collectFailed(e.message));
-    } finally {
-      await publish();
-      setBusy("");
-    }
+  // 로그인 ID 문제는 어느 수집에서나 같은 말로 알린다
+  const collectError = (e) => loginError(L, e) || L.prod.collectFailed(e);
+  // 등록한 Temu 로그인 ID(관리자만). 아직 수집하지 않은 판매점도 수집 화면에 나오게 한다
+  const [logins, setLogins] = useState([]);
+  const loadLogins = async () => {
+    const res = await local("/api/accounts", { headers: { "X-Temu": "1" } });
+    if (!res.ok) return;
+    const list = await res.json();
+    setStoreNo(
+      list.flatMap((l, i) => l.stores.map((s) => ({ ...s, login: i + 1 }))),
+    );
+    setLogins(list);
+  };
+  useEffect(() => {
+    if (admin && (!CLOUD || connected)) loadLogins().catch(() => {});
+  }, [admin, connected]);
+  // 수집 관리의 폴더(로그인 ID). 등록된 ID가 없거나 조회만 하는 사용자는 나누지 않는다(0)
+  const [pickedLogin, setLogin] = useState(0);
+  const loginNos = !admin
+    ? [0]
+    : logins.length
+      ? logins.map((_, i) => i + 1)
+      : [...new Set(accounts.map((a) => storeLogin.get(storeName(a.id)) || 0))]
+          .filter(Boolean)
+          .sort((a, b) => a - b);
+  if (!loginNos.length) loginNos.push(0);
+  const login = loginNos.includes(pickedLogin) ? pickedLogin : loginNos[0];
+  // 등록되지 않은 자료(직접 올린 파일 등)는 어느 폴더에서나 보인다
+  const inLogin = (name) => !login || (storeLogin.get(name) ?? login) === login;
+  // 조회 화면에서 수집 화면으로 갈 때는 보고 있던 판매점의 폴더를 연다
+  function goCollect(key) {
+    const no = active.length === 1 && storeLogin.get(storeName(active[0]));
+    if (no) setLogin(no);
+    setView(key);
   }
-  async function collectSalesNow(only, period) {
+  const collectNames = (saved) =>
+    [
+      ...new Set([
+        ...logins.flatMap((l) => l.stores.map((s) => s.name)),
+        ...accounts.map((a) => storeName(a.id)).filter(Boolean),
+        ...Object.keys(saved),
+      ]),
+    ]
+      .filter(inLogin)
+      .sort((a, b) => (storeNo.get(a) ?? 1e6) - (storeNo.get(b) ?? 1e6));
+  // 한 항목을 수집하고 결과 문구를 돌려준다. stop: 로그인·연결 문제라 다음 항목도 못 하는 경우
+  async function collectOne(kind, only, { mode, period } = {}, prefix = "") {
+    const doing = {
+      orders: "",
+      goods: L.prod.collecting,
+      sales: L.salesC.collecting,
+      stock: L.stockV.collecting,
+    }[kind];
+    const id = logins[login - 1]?.id;
     let step = "";
-    setBusy("sales");
-    setError("");
+    const progress = (i, name) => {
+      step = i + " · " + name;
+      setMsg(prefix + [step, doing].filter(Boolean).join(" · "));
+    };
+    setMsg(prefix + (ko ? "판매점 확인 중" : "正在检查店铺"));
     try {
       const results = await navigator.locks.request(
         "temu-collect",
         { ifAvailable: true },
         (lock) => {
           if (!lock) throw Error("busy");
-          return collectSales(
-            (i, name) => {
-              step = i + " · " + name;
-              setMsg(step + " · " + L.salesC.collecting);
-            },
+          if (kind === "goods") return collectProducts(progress, only, id);
+          if (kind === "stock") return collectStock(progress, only, id);
+          if (kind === "sales")
+            return collectSales(
+              progress,
+              only,
+              period,
+              (name) => doneDays(sales[name]),
+              id,
+            );
+          return collectStores(
+            progress,
+            (item) => mergeStores([item]),
+            (name) =>
+              Object.entries(
+                accounts.find((a) => a.id === "store:" + name)?.details || {},
+              )
+                .filter(([, d]) => d.pkg)
+                .map(([fh]) => fh),
+            mode,
             only,
-            period,
-            (name) => doneDays(sales[name]),
+            id,
           );
         },
       );
-      await loadSales(local);
+      if (kind === "orders") {
+        await refresh().catch(() => {});
+        return {
+          error: "",
+          msg: results.some((d) => d.pkgOnly)
+            ? L.pkgMatched(results)
+            : results.some((d) => d.matchOnly)
+              ? L.matchedOnly(results)
+              : L.collected(results),
+        };
+      }
       const ok = results.filter((r) => !r.error);
-      const bad = results.filter((r) => r.error);
-      rememberEmpty(ok);
-      setMsg(ok.length ? L.salesC.collected(ok) : "");
-      if (bad.length)
-        setError(
-          bad
-            .map((r) => r.name + " · " + L.prod.collectFailed(r.error))
-            .join("\n"),
-        );
+      if (kind === "stock") await loadStock(local);
+      if (kind === "sales") {
+        await loadSales(local);
+        rememberEmpty(ok);
+      }
+      if (kind === "goods") {
+        const res = await local("/api/products", {
+          headers: { "X-Temu": "1" },
+        });
+        if (res.ok) setProducts(await res.json());
+      }
+      const text = { goods: L.prod, sales: L.salesC, stock: L.stockV }[kind];
+      return {
+        msg: ok.length ? text.collected(ok) : "",
+        error: results
+          .filter((r) => r.error)
+          .map((r) => r.name + " · " + collectError(r.error))
+          .join("\n"),
+      };
     } catch (e) {
-      note("매출 수집 중단 · " + step + " · " + e.message);
-      setMsg("");
-      setError((step ? step + " · " : "") + L.prod.collectFailed(e.message));
-    } finally {
+      note("수집 중단 · " + kind + " · " + step + " · " + e.message);
+      const known = L.orderErrors[e.message] || loginError(L, e.message);
+      const reason =
+        kind !== "orders"
+          ? collectError(e.message)
+          : (ko
+              ? "수집 중단. 로그인과 계정 전환 메뉴를 확인하세요. 완료한 자료는 유지됩니다."
+              : "采集停止，请检查登录和切换店铺菜单。已保存成功的数据。") +
+            " (" +
+            (known || e.message) +
+            ")";
+      return {
+        msg: "",
+        error: (step ? step + " · " : "") + reason,
+        stop: /^(login|serverOld|path$|busy$|extension$)/.test(e.message),
+      };
+    }
+  }
+  async function collectNow(kind, only, options) {
+    setBusy(kind);
+    setError("");
+    try {
+      const done = await collectOne(kind, only, options);
+      setMsg(done.msg);
+      setError(done.error);
       await publish();
+    } finally {
       setBusy("");
     }
   }
-  // 상품 정보 자동 수집(3개 판매점, 下载查询结果)
-  async function collectGoods(only = []) {
-    let step = "";
-    setBusy("goods");
+  // 일괄 수집: 체크한 항목을 차례로 수집한다. 한 항목이 실패해도 다음 항목은 계속한다
+  const [batchLog, setBatchLog] = useState({ login: 0, items: [] });
+  async function collectBatch(kinds, only, options) {
+    const items = kinds.map((kind) => ({ kind, state: "wait", text: "" }));
+    const show = () =>
+      setBatchLog({ login, items: items.map((x) => ({ ...x })) });
+    setBusy("batch");
     setError("");
     try {
-      const results = await navigator.locks.request(
-        "temu-collect",
-        { ifAvailable: true },
-        (lock) => {
-          if (!lock) throw Error("busy");
-          return collectProducts((i, name) => {
-            step = i + " · " + name;
-            setMsg(step + " · " + L.prod.collecting);
-          }, only);
-        },
-      );
-      const res = await local("/api/products", { headers: { "X-Temu": "1" } });
-      if (res.ok) setProducts(await res.json());
-      const ok = results.filter((r) => !r.error);
-      const bad = results.filter((r) => r.error);
-      setMsg(ok.length ? L.prod.collected(ok) : "");
-      if (bad.length)
-        setError(
-          bad
-            .map((r) => r.name + " · " + L.prod.collectFailed(r.error))
-            .join("\n"),
+      for (const [i, item] of items.entries()) {
+        item.state = "run";
+        show();
+        const done = await collectOne(
+          item.kind,
+          only,
+          options,
+          i + 1 + "/" + items.length + " · ",
         );
-    } catch (e) {
-      note("상품 정보 수집 중단 · " + step + " · " + e.message);
+        item.state = done.error ? "bad" : "ok";
+        item.text = [done.msg, done.error].filter(Boolean).join("\n");
+        if (done.stop) {
+          for (const rest of items.slice(i + 1)) rest.state = "skip";
+          show();
+          break;
+        }
+        show();
+      }
       setMsg("");
-      setError((step ? step + " · " : "") + L.prod.collectFailed(e.message));
-    } finally {
       await publish();
+    } finally {
       setBusy("");
     }
   }
@@ -1460,6 +1556,7 @@ function App() {
     .at(-1)
     ?.slice(0, 16);
   const history = accounts
+    .filter((a) => inLogin(storeName(a.id)))
     .flatMap((a) => (a.history || []).map((h) => ({ ...h, id: a.id })))
     .sort((a, b) => (a.at < b.at ? 1 : -1));
   const scopeName =
@@ -1499,6 +1596,10 @@ function App() {
           views,
           can,
           admin,
+          logins,
+          loginNos,
+          login,
+          setLogin,
         }}
       />
       <main className="wrap">
@@ -1557,7 +1658,9 @@ function App() {
           <div className="pagehead">
             <h2>
               {noScope
-                ? L.sections[view] || L.title
+                ? (collects.includes(view) && login
+                    ? loginTitle(L, logins, login) + " · "
+                    : "") + (L.sections[view] || L.title)
                 : (active.length === 1 && aliasOf(L, scopeName)
                     ? aliasOf(L, scopeName) + " · "
                     : "") + (scopeName || L.sections[view])}
@@ -1730,8 +1833,8 @@ function App() {
                     msg ||
                     (connected
                       ? ko
-                        ? "半托管 제외 3개 판매점에서 각각 최신 100건까지 수집합니다."
-                        : "排除半托管，采集 3 家店铺各最多 100 条。"
+                        ? "지금 로그인된 ID의 판매점(半托管 제외)에서 각각 최신 100건까지 수집합니다."
+                        : "采集当前登录账号的店铺（排除半托管），各最多 100 条。"
                       : CLOUD
                         ? L.bridge.needed
                         : ko
@@ -1742,50 +1845,59 @@ function App() {
               </section>
             )}
             {admin && (
+              <Logins
+                {...{ L, logins, connected, busy, setBusy }}
+                aliasOf={(name) => aliasOf(L, name)}
+                onSaved={loadLogins}
+              />
+            )}
+            {admin && (
               <section className="acctlist">
                 <h3>{L.thA}</h3>
                 {!accounts.length && <p className="dim">{L.noLoaded}</p>}
-                {accounts.map((one) => (
-                  <div className="acctedit" key={one.id}>
-                    <input
-                      className="aname"
-                      aria-label={L.acctName}
-                      maxLength={40}
-                      value={one.name}
-                      onChange={(e) =>
-                        setAccounts((prev) =>
-                          prev.map((a) =>
-                            a.id === one.id
-                              ? { ...a, name: e.target.value }
-                              : a,
-                          ),
-                        )
-                      }
-                    />
-                    <span className="file">
-                      {one.history?.length
-                        ? L.lastAt(
-                            one.history.at(-1).at.slice(0, 16),
-                            one.history.length,
+                {accounts
+                  .filter((a) => inLogin(storeName(a.id)))
+                  .map((one) => (
+                    <div className="acctedit" key={one.id}>
+                      <input
+                        className="aname"
+                        aria-label={L.acctName}
+                        maxLength={40}
+                        value={one.name}
+                        onChange={(e) =>
+                          setAccounts((prev) =>
+                            prev.map((a) =>
+                              a.id === one.id
+                                ? { ...a, name: e.target.value }
+                                : a,
+                            ),
                           )
-                        : one.file}{" "}
-                      · {L.totalN(one.raw.length)}
-                      {one.linked != null &&
-                        " · " + L.linked(one.linked, one.raw.length)}
-                    </span>
-                    <button
-                      className="adel"
-                      onClick={() => {
-                        setAccounts((prev) =>
-                          prev.filter((a) => a.id !== one.id),
-                        );
-                        setActive("");
-                      }}
-                    >
-                      {L.acctDel}
-                    </button>
-                  </div>
-                ))}
+                        }
+                      />
+                      <span className="file">
+                        {one.history?.length
+                          ? L.lastAt(
+                              one.history.at(-1).at.slice(0, 16),
+                              one.history.length,
+                            )
+                          : one.file}{" "}
+                        · {L.totalN(one.raw.length)}
+                        {one.linked != null &&
+                          " · " + L.linked(one.linked, one.raw.length)}
+                      </span>
+                      <button
+                        className="adel"
+                        onClick={() => {
+                          setAccounts((prev) =>
+                            prev.filter((a) => a.id !== one.id),
+                          );
+                          setActive("");
+                        }}
+                      >
+                        {L.acctDel}
+                      </button>
+                    </div>
+                  ))}
               </section>
             )}
             <section className="acctlist">
@@ -1812,9 +1924,9 @@ function App() {
                           <td className="mono">{h.at}</td>
                           {can("accounts") && (
                             <td>
-                              {aliasOf(L, labels.a[h.id]) && (
+                              {aliasOf(L, storeName(h.id)) && (
                                 <span className="alias">
-                                  {aliasOf(L, labels.a[h.id])}
+                                  {aliasOf(L, storeName(h.id))}
                                 </span>
                               )}{" "}
                               {labels.a[h.id]}
@@ -1845,13 +1957,9 @@ function App() {
         ) : view === "collectGoods" ? (
           <GoodsCollect
             {...{ L, products, connected, busy, labels }}
-            names={[
-              ...new Set([
-                ...accounts.map((a) => storeName(a.id)).filter(Boolean),
-                ...Object.keys(products),
-              ]),
-            ]}
-            onCollect={(only) => collectGoods(only)}
+            names={collectNames(products)}
+            key={login}
+            onCollect={(only) => collectNow("goods", only)}
             onUpload={(f, name) => uploadProducts(f, "store:" + name)}
             canUpload={!CLOUD || connected}
             onOpen={(name) => {
@@ -1859,17 +1967,22 @@ function App() {
               setView("products");
             }}
           />
+        ) : view === "collectBatch" ? (
+          <BatchCollect
+            key={login}
+            {...{ L, connected, busy, msg }}
+            names={collectNames({})}
+            alias={(name) => aliasOf(L, name)}
+            log={batchLog.login === login ? batchLog.items : []}
+            onCollect={collectBatch}
+          />
         ) : view === "collectStock" ? (
           <StockCollect
             {...{ L, stock, connected, busy }}
             alias={(name) => aliasOf(L, name)}
-            names={[
-              ...new Set([
-                ...accounts.map((a) => storeName(a.id)).filter(Boolean),
-                ...Object.keys(stock),
-              ]),
-            ]}
-            onCollect={collectStockNow}
+            names={collectNames(stock)}
+            key={login}
+            onCollect={(only) => collectNow("stock", only)}
             onOpen={(name) => {
               setActive("store:" + name);
               setView("inventory");
@@ -1878,13 +1991,9 @@ function App() {
         ) : view === "collectSales" ? (
           <SalesCollect
             {...{ L, sales, connected, busy }}
-            names={[
-              ...new Set([
-                ...accounts.map((a) => storeName(a.id)).filter(Boolean),
-                ...Object.keys(sales),
-              ]),
-            ]}
-            onCollect={collectSalesNow}
+            names={collectNames(sales)}
+            key={login}
+            onCollect={(only, period) => collectNow("sales", only, { period })}
           />
         ) : !accounts.length ? (
           <section className="coming-soon">
@@ -1981,7 +2090,7 @@ function App() {
             L={L}
             lang={lang}
             target={storeName(target) ? labels.a[target] : ""}
-            onCollect={!admin ? null : () => setView("collectGoods")}
+            onCollect={!admin ? null : () => goCollect("collectGoods")}
           />
         ) : view === "inventory" ? (
           <Stock
@@ -1989,7 +2098,7 @@ function App() {
             alias={(name) => aliasOf(L, name)}
             stores={scopeIds.map((id) => storeName(id)).filter(Boolean)}
             multi={can("accounts") && scopeIds.length > 1}
-            onCollect={!admin ? null : () => setView("collectStock")}
+            onCollect={!admin ? null : () => goCollect("collectStock")}
           />
         ) : view === "sales" ? (
           <Sales
@@ -1998,7 +2107,7 @@ function App() {
             ids={scopeIds.filter((id) => storeName(id))}
             stores={scopeIds.map((id) => storeName(id)).filter(Boolean)}
             multi={can("accounts") && scopeIds.length > 1}
-            onCollect={!admin ? null : () => setView("collectSales")}
+            onCollect={!admin ? null : () => goCollect("collectSales")}
           />
         ) : (
           <section className="coming-soon">

@@ -16,6 +16,56 @@ export const MODE = {
   skuOnly: "SKC·SKU 매칭만",
   pkgOnly: "SKU 매칭만",
 };
+// 판매자 센터를 새로 열어 지금 로그인된 판매점을 읽는다(이전 ID의 화면이 남아 있을 수 있다)
+async function openFresh(back = false) {
+  const opened = await send(
+    { action: "open", fresh: true, back },
+    290000, // 로그인 화면이 나오면 사용자가 로그인할 때까지 기다린다
+  );
+  if (!opened.fresh) throw Error("path"); // 새로 열 줄 모르는 이전 확장 프로그램
+  return opened;
+}
+// 판매자 센터를 열고, 지금 로그인된 판매점들이 account 폴더에 등록된 로그인 ID 것인지 확인한다.
+// only: 고른 판매점(비우면 이 로그인의 모두). 다른 로그인의 판매점은 others로 돌려준다.
+// login: 수집하려는 로그인 ID. 지금 Chrome에 다른 ID가 로그인돼 있으면 시작하지 않는다.
+async function openLogin(only = [], login = "") {
+  const { names, tabId, current } = await openFresh();
+  const res = await local("/api/accounts/check", {
+    method: "POST",
+    headers: { "X-Temu": "1", "Content-Type": "application/json" },
+    body: JSON.stringify({ names }),
+  });
+  if (res.status === 404) throw Error("serverOld");
+  const found = await res.json();
+  if (!res.ok) throw Error(found.error || "stores");
+  if (login && found.id !== login) throw Error("loginWrong");
+  note("판매점 확인 · " + names.join(" / ") + " · 현재 " + current);
+  // 처음 보던 판매점이 대상이면 마지막에 수집해 그 판매점으로 끝낸다
+  const targets = names.filter((n) => n !== current);
+  if (names.includes(current)) targets.push(current);
+  const picked = (n) => !only.length || only.includes(n);
+  const others = only.filter((n) => !names.includes(n));
+  if (others.length)
+    note("다른 로그인 ID의 판매점은 건너뜀 · " + others.join(" / "));
+  return {
+    tabId,
+    targets: targets.filter(picked),
+    others: others.map((name) => ({ name, error: "otherLogin" })),
+  };
+}
+// 로그인 ID 등록: 지금 로그인된 판매점 이름만 읽는다(半托管 제외)
+export const readStores = async () => (await openFresh(true)).names;
+// 판매점 읽기 결과를 이 Mac의 account 폴더에 남긴다(실패 원인 확인용, 웹에는 올리지 않는다)
+export async function reportRead(result) {
+  const info = await send({ action: "diagnose" }, 5000).catch((e) => ({
+    error: e.message,
+  }));
+  await local("/api/accounts/diag", {
+    method: "POST",
+    headers: { "X-Temu": "1", "Content-Type": "application/json" },
+    body: JSON.stringify({ ...result, ...info }),
+  }).catch(() => {});
+}
 // known(name): 이미 包裹详情을 읽어 둔 FH 번호 목록(다시 열지 않음)
 // mode: "download" 엑셀만 · "skc" 엑셀 + 목록 화면 상품·SKC · "sku" 여기에 包裹详情 SKU까지
 export async function collectStores(
@@ -23,19 +73,11 @@ export async function collectStores(
   save,
   known = () => [],
   mode = "sku",
+  only = [],
+  login = "",
 ) {
   note("수집 시작 · " + MODE[mode] + " · 판매자 센터 탭 여는 중");
-  const { names, tabId, current } = await send({ action: "open" });
-  note("판매점 확인 · " + names.join(" / ") + " · 현재 " + current);
-  if (
-    names.length !== 3 ||
-    new Set(names).size !== 3 ||
-    names.some((n) => n.includes("半托管"))
-  )
-    throw Error("stores");
-  // End on the original store when it is eligible.
-  const targets = names.filter((n) => n !== current);
-  if (names.includes(current)) targets.push(current);
+  const { tabId, targets } = await openLogin(only, login);
   // 목록 화면(필요하면 包裹详情까지)에서 상품 정보를 읽어 저장하고 FH 번호로 짝을 확인한다
   // pkgOnly: SKU가 아직 없는 발송서의 包裹详情만 열고, 그 결과만 저장한다
   async function readDetails(name, count, pkg, data, pkgOnly = false) {
@@ -102,7 +144,7 @@ export async function collectStores(
   const results = [];
   const seen = new Set();
   for (const name of targets) {
-    progress(results.length + 1, name);
+    progress(results.length + 1 + "/" + targets.length, name);
     note(
       results.length +
         1 +
@@ -171,20 +213,10 @@ export async function collectStores(
 
 // 상품 기본정보: 판매점마다 상품 목록(agentseller goods/list)에서 下载查询结果로 엑셀을 받는다.
 // 서버가 그 엑셀의 SKC가 이 판매점 발송서와 겹치는지 확인한 뒤에만 저장한다.
-// only: 고른 판매점 이름 목록(비우면 3곳 모두). 한 곳이 실패해도 나머지는 계속한다.
-export async function collectProducts(progress, only = []) {
+// only: 고른 판매점 이름 목록(비우면 이 로그인의 모두). 한 곳이 실패해도 나머지는 계속한다.
+export async function collectProducts(progress, only = [], login = "") {
   note("상품 정보 수집 시작 · 판매자 센터 탭 여는 중");
-  const { names, tabId, current } = await send({ action: "open" });
-  if (
-    names.length !== 3 ||
-    new Set(names).size !== 3 ||
-    names.some((n) => n.includes("半托管"))
-  )
-    throw Error("stores");
-  const targets = [...names.filter((n) => n !== current), current].filter(
-    (n) => !only.length || only.includes(n),
-  );
-  if (!targets.length) throw Error("store");
+  const { tabId, targets, others } = await openLogin(only, login);
   const results = [];
   for (const name of targets) {
     const n = results.length + 1 + "/" + targets.length;
@@ -199,6 +231,7 @@ export async function collectProducts(progress, only = []) {
   }
   // 다음 발송서 수집을 위해 판매자 센터로 돌려 둔다
   await send({ action: "open" }).catch(() => {});
+  results.push(...others);
   note(
     "상품 정보 수집 완료 · 성공 " +
       results.filter((r) => !r.error).length +
@@ -259,6 +292,7 @@ export async function collectSales(
   only = [],
   period = {},
   have = () => [],
+  login = "",
 ) {
   note(
     "매출 수집 시작 · " +
@@ -268,17 +302,7 @@ export async function collectSales(
       (period.daily ? " · 날짜별" : "") +
       " · 판매자 센터 탭 여는 중",
   );
-  const { names, tabId, current } = await send({ action: "open" });
-  if (
-    names.length !== 3 ||
-    new Set(names).size !== 3 ||
-    names.some((n) => n.includes("半托管"))
-  )
-    throw Error("stores");
-  const targets = [...names.filter((n) => n !== current), current].filter(
-    (n) => !only.length || only.includes(n),
-  );
-  if (!targets.length) throw Error("store");
+  const { tabId, targets, others } = await openLogin(only, login);
   const results = [];
   for (const name of targets) {
     const n = results.length + 1 + "/" + targets.length;
@@ -294,6 +318,7 @@ export async function collectSales(
     }
   }
   await send({ action: "open" }).catch(() => {});
+  results.push(...others);
   note(
     "매출 수집 완료 · 성공 " +
       results.filter((r) => !r.error).length +
@@ -434,22 +459,12 @@ export async function collectSales(
 }
 
 // 재고: 내보내기가 없어 판매점마다 sku-sale-out 화면의 표를 읽어 저장한다.
-export async function collectStock(progress, only = []) {
+export async function collectStock(progress, only = [], login = "") {
   // 예전 서버면 화면을 몇 분 읽고 나서 실패하므로 먼저 확인한다
   const probe = await local("/api/stock", { headers: { "X-Temu": "1" } });
   if (probe.status === 404) throw Error("serverOld");
   note("재고 수집 시작 · 판매자 센터 탭 여는 중");
-  const { names, tabId, current } = await send({ action: "open" });
-  if (
-    names.length !== 3 ||
-    new Set(names).size !== 3 ||
-    names.some((n) => n.includes("半托管"))
-  )
-    throw Error("stores");
-  const targets = [...names.filter((n) => n !== current), current].filter(
-    (n) => !only.length || only.includes(n),
-  );
-  if (!targets.length) throw Error("store");
+  const { tabId, targets, others } = await openLogin(only, login);
   const results = [];
   for (const name of targets) {
     const n = results.length + 1 + "/" + targets.length;
@@ -487,6 +502,7 @@ export async function collectStock(progress, only = []) {
     }
   }
   await send({ action: "open" }).catch(() => {});
+  results.push(...others);
   note(
     "재고 수집 완료 · 성공 " +
       results.filter((r) => !r.error).length +

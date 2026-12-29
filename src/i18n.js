@@ -32,6 +32,7 @@ export const I18N = {
       collectGoods: "상품 수집",
       collectSales: "매출 수집",
       collectStock: "재고 수집",
+      collectBatch: "일괄 수집",
       collectGroup: "수집 관리",
       admin: "관리자 센터",
       accounts: "계정 보기",
@@ -179,6 +180,57 @@ export const I18N = {
         "합계 결제 전환율은 결제 방문자 합 ÷ 총 방문자 합입니다.",
       ],
     },
+    login: {
+      title: "Temu 로그인 ID",
+      hint: "새 ID로 판매자 센터에 로그인한 Chrome에서 ID를 적고 판매점을 읽어 확인한 뒤 등록하세요. 비밀번호는 받지 않습니다. 수집은 지금 Chrome에 로그인된 ID의 판매점만 합니다.",
+      id: "로그인 ID",
+      read: "현재 로그인된 판매점 읽기",
+      reading: "판매점 읽는 중… 로그인 화면이 나오면 로그인하세요(최대 4분)",
+      found: (id, n) => `${id}(으)로 등록할 판매점 ${n}개가 맞는지 확인하세요.`,
+      save: "등록",
+      cancel: "취소",
+      saved: (id) => `로그인 ID ${id} 등록 완료`,
+      errors: {
+        loginNew:
+          "등록되지 않은 로그인입니다. 발주 수집 화면의 'Temu 로그인 ID'에서 먼저 등록하세요.",
+        loginChanged:
+          "이 로그인 ID의 판매점 목록이 등록된 것과 다릅니다. 판매점이 바뀌었다면 'Temu 로그인 ID'에서 같은 ID로 다시 등록하세요.",
+        loginUsed:
+          "이미 다른 로그인 ID에 등록된 판매점이 있습니다. 지금 Chrome에 로그인된 ID를 확인하세요.",
+        loginWrong:
+          "지금 Chrome에 로그인된 ID가 이 계정의 ID가 아니라서 수집하지 않았습니다. 이 계정의 ID로 판매자 센터에 로그인한 뒤 다시 수집하세요.",
+        loginOther:
+          "이 ID에 등록된 판매점과 하나도 겹치지 않습니다. 지금 Chrome에 로그인된 ID를 확인하세요.",
+        loginId: "로그인 ID를 확인하세요.",
+        loginWait:
+          "4분 안에 로그인되지 않아 멈췄습니다. 판매자 센터에 로그인한 뒤 다시 누르세요.",
+        semi: "이 ID의 판매점이 모두 半托管이라 등록할 판매점이 없습니다. 지금은 半托管 판매점을 수집하지 않습니다.",
+        otherLogin:
+          "지금 로그인된 ID의 판매점이 아니라 건너뛰었습니다. 해당 ID로 로그인한 뒤 수집하세요.",
+        menu: "판매자 센터에서 판매점 전환 메뉴를 찾지 못했습니다. 로그인 상태를 확인하세요.",
+        stores: "판매점 목록을 읽지 못했습니다.",
+        page: "발송서 목록을 열지 못했습니다. 판매자 센터 로그인을 확인하세요.",
+        path: "확장 프로그램이 이전 버전입니다. chrome://extensions에서 새로고침(1.14.3)하세요.",
+        serverOld:
+          "서버가 이전 버전입니다. 터미널에서 Ctrl+C 후 npm start로 다시 띄워 주세요.",
+      },
+    },
+    batch: {
+      what: "수집할 항목",
+      stores: "판매점",
+      mode: "발주 수집 방식",
+      go: (k, n) => `선택한 ${k}개 항목 일괄 수집 · 판매점 ${n}개`,
+      running: "일괄 수집 중…",
+      hint: "체크한 항목을 위에서부터 차례로 수집합니다. 하나가 실패해도 다음 항목을 계속합니다. 매출은 하루씩 받고 이미 받은 날짜는 건너뜁니다. 수집 중에는 판매자 센터 탭을 건드리지 마세요.",
+      range: "매출 기간은 1일 이상 31일 이하로 고르세요.",
+      state: {
+        wait: "대기",
+        run: "수집 중",
+        ok: "완료",
+        bad: "확인 필요",
+        skip: "실행 안 함",
+      },
+    },
     orderErrors: {
       "Unexpected row count":
         "받은 엑셀이 화면에 보이는 쪽과 달라 저장하지 않았습니다",
@@ -205,7 +257,7 @@ export const I18N = {
       rows: "행 수",
       times: "수집 횟수",
       collecting: "매출 수집 중…",
-      collectAll: "3개 판매점 모두 수집",
+      collectAll: (n) => `${n}개 판매점 모두 수집`,
       collectSome: (n) => `선택한 ${n}개 판매점 수집`,
       hint: "판매점마다 마케팅 데이터에서 기간을 넣고 조회한 뒤 500개씩 보기로 바꾸고 批量导出数据를 눌러 엑셀을 받습니다.",
       collected: (list) =>
@@ -402,17 +454,17 @@ export const I18N = {
     errLib:
       "엑셀 읽기 모듈을 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 페이지를 새로 고쳐 주세요.",
     errRead: "파일을 읽지 못했습니다. 다시 선택해 주세요.",
-    alias: { zhoucun: "계정1", zibo: "계정2", fuyuan: "계정3" },
+    alias: (no) => "계정" + no,
     prod: {
       upload: "상품 엑셀 올리기",
       collect: "상품 정보 수집",
-      collectAll: "3개 판매점 모두 수집",
+      collectAll: (n) => `${n}개 판매점 모두 수집`,
       collectSome: (n) => `선택한 ${n}개 판매점 수집`,
       collectOne: "이 판매점만 수집",
       pickAll: "모두 선택",
       collecting: "상품 정보 수집 중…",
       collectHint:
-        "3개 판매점을 차례로 바꿔 가며 상품 목록(agentseller goods/list)에서 下载查询结果로 엑셀을 받아 저장합니다.",
+        "지금 로그인된 ID의 판매점을 차례로 바꿔 가며 상품 목록(agentseller goods/list)에서 下载查询结果로 엑셀을 받아 저장합니다.",
       collectNeedsExt:
         "확장 프로그램(1.6.0 이상)이 연결돼 있어야 쓸 수 있습니다.",
       collected: (list) =>
@@ -550,6 +602,7 @@ export const I18N = {
       collectGoods: "商品采集",
       collectSales: "销售采集",
       collectStock: "库存采集",
+      collectBatch: "批量采集",
       collectGroup: "采集管理",
       admin: "管理中心",
       accounts: "查看店铺",
@@ -685,6 +738,54 @@ export const I18N = {
         "点击 SPU ID 可弹窗查看商品管理中的商品信息（SKC·SKU·申报价格）。",
       ],
     },
+    login: {
+      title: "Temu 登录账号",
+      hint: "请在已用新账号登录卖家中心的 Chrome 中输入账号，读取并核对店铺后登记。无需密码。采集仅限当前 Chrome 登录账号的店铺。",
+      id: "登录账号",
+      read: "读取当前登录的店铺",
+      reading: "正在读取店铺… 如出现登录页面请登录（最多 4 分钟）",
+      found: (id, n) => `请核对要登记到 ${id} 的 ${n} 家店铺。`,
+      save: "登记",
+      cancel: "取消",
+      saved: (id) => `登录账号 ${id} 已登记`,
+      errors: {
+        loginNew:
+          "该登录账号尚未登记，请先在发货单采集页面的“Temu 登录账号”中登记。",
+        loginChanged:
+          "店铺列表与登记的不一致。如店铺有变动，请用同一账号重新登记。",
+        loginWrong:
+          "当前 Chrome 登录的不是此账号，未开始采集。请用此账号登录卖家中心后重试。",
+        loginUsed:
+          "有店铺已登记在其他登录账号下，请确认当前 Chrome 登录的账号。",
+        loginOther:
+          "与该账号已登记的店铺完全不同，请确认当前 Chrome 登录的账号。",
+        loginId: "请检查登录账号。",
+        loginWait: "4 分钟内未登录，已停止。请登录卖家中心后重试。",
+        semi: "该账号的店铺均为半托管，没有可登记的店铺。目前不采集半托管店铺。",
+        otherLogin: "不是当前登录账号的店铺，已跳过。请登录对应账号后采集。",
+        menu: "未找到切换店铺菜单，请检查登录状态。",
+        stores: "无法读取店铺列表。",
+        page: "无法打开发货单列表，请检查卖家中心登录状态。",
+        path: "扩展程序版本过旧，请在 chrome://extensions 中重新加载（1.14.3）。",
+        serverOld: "服务器版本过旧，请按 Ctrl+C 后重新运行 npm start。",
+      },
+    },
+    batch: {
+      what: "采集项目",
+      stores: "店铺",
+      mode: "发货单采集方式",
+      go: (k, n) => `批量采集所选 ${k} 项 · ${n} 家店铺`,
+      running: "批量采集中…",
+      hint: "按顺序采集勾选的项目，某一项失败时仍会继续下一项。销售按天下载，已采集的日期会跳过。采集期间请勿操作卖家中心标签页。",
+      range: "销售日期范围须为 1 至 31 天。",
+      state: {
+        wait: "等待",
+        run: "采集中",
+        ok: "完成",
+        bad: "请确认",
+        skip: "未执行",
+      },
+    },
     orderErrors: {
       "Unexpected row count": "下载的表格与当前页不一致，未保存",
     },
@@ -709,7 +810,7 @@ export const I18N = {
       rows: "行数",
       times: "采集次数",
       collecting: "正在采集销售数据…",
-      collectAll: "采集全部 3 家店铺",
+      collectAll: (n) => `采集全部 ${n} 家店铺`,
       collectSome: (n) => `采集所选 ${n} 家店铺`,
       hint: "每家店铺在营销数据中选择时间、查询、每页 500 条后点击批量导出数据。",
       collected: (list) =>
@@ -876,17 +977,17 @@ export const I18N = {
     errNoRows: "没有数据行。",
     errLib: "无法加载 Excel 读取模块，请检查网络连接后刷新页面。",
     errRead: "无法读取文件，请重新选择。",
-    alias: { zhoucun: "账号1", zibo: "账号2", fuyuan: "账号3" },
+    alias: (no) => "账号" + no,
     prod: {
       upload: "上传商品 Excel",
       collect: "采集商品信息",
-      collectAll: "采集全部 3 家店铺",
+      collectAll: (n) => `采集全部 ${n} 家店铺`,
       collectSome: (n) => `采集所选 ${n} 家店铺`,
       collectOne: "仅采集此店铺",
       pickAll: "全选",
       collecting: "正在采集商品信息…",
       collectHint:
-        "依次切换 3 家店铺，在商品列表（agentseller goods/list）点击下载查询结果并保存。",
+        "依次切换当前登录账号的店铺，在商品列表（agentseller goods/list）点击下载查询结果并保存。",
       collectNeedsExt: "需要连接扩展程序（1.6.0 以上）。",
       collected: (list) =>
         "商品信息采集完成 · " +

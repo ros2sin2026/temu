@@ -1,5 +1,8 @@
 const home = "https://seller.kuajingmaihuo.com/";
 const shipping = home + "main/order-manager/shipping-list";
+const loginPage = home + "login";
+const openTries = 100; // 화면이 열리기를 기다리는 횟수(0.4초마다, 40초)
+const loginTries = 600; // 사용자가 로그인하기를 기다리는 횟수(0.4초마다, 4분)
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // 상품 목록(下载查询结果로 상품 기본정보 엑셀을 받는 곳)
 const agent = "https://agentseller.temu.com/";
@@ -597,6 +600,39 @@ async function exportGoods() {
   return { clicked: true, dialog };
 }
 
+// 판매점을 읽지 못했을 때 화면 구조를 남긴다: 오른쪽 위 메뉴 근처의 글자와 위치만 읽는다
+function menuShape() {
+  const box = (e) => {
+    const r = e.getBoundingClientRect();
+    return [r.left, r.top, r.width, r.height].map(Math.round);
+  };
+  const shown = [...document.querySelectorAll("body *")].filter(
+    (e) =>
+      e.getClientRects().length &&
+      getComputedStyle(e).visibility !== "hidden" &&
+      ![...e.children].some((c) => (c.innerText || "").trim()) &&
+      (e.innerText || "").trim(),
+  );
+  const line = (e) => [e.tagName, e.innerText.trim().slice(0, 60), ...box(e)];
+  return {
+    path: location.pathname,
+    size: [innerWidth, innerHeight],
+    lang: document.documentElement.lang,
+    head: shown
+      .filter((e) => box(e)[1] < 85)
+      .slice(0, 40)
+      .map(line),
+    right: shown
+      .filter((e) => box(e)[0] > innerWidth * 0.5 && box(e)[1] < 700)
+      .slice(0, 80)
+      .map(line),
+    dialogs: [...document.querySelectorAll('[role="dialog"]')]
+      .filter((e) => e.getClientRects().length)
+      .map((e) => e.innerText.slice(0, 200)),
+  };
+}
+let lastShape = null;
+// 실패는 { error }로 돌려준다(페이지 안에서 던진 오류는 밖으로 전해지지 않는다)
 // Runs in the seller page. Use the current-login badge to find peer store rows.
 async function storeMenu(action, target) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -612,8 +648,43 @@ async function storeMenu(action, target) {
       .reverse()
       .find((e) => visible(e) && re.test(text(e)));
   }
+  // 판매점이 하나뿐인 ID는 메뉴가 열려도 切换店铺가 없다. 이때는 오른쪽 위 "N 人关注" 바로 위의
+  // 이름을 읽고, 열린 메뉴 안에도 똑같은 이름이 있을 때만 판매점으로 본다
+  function single() {
+    // 열린 메뉴 안에도 "N 人关注"가 있으므로 화면 맨 위의 것만 쓴다
+    const fans = [...document.querySelectorAll("span,div,p")]
+      .reverse()
+      .filter((e) => visible(e) && /^\d+\s*人关注$/.test(text(e)))
+      .map((e) => e.getBoundingClientRect())
+      .find((r) => r.top < 85);
+    if (!fans) return null;
+    const leaves = [...document.querySelectorAll("body *")].filter(
+      (e) => visible(e) && !e.children.length && text(e),
+    );
+    const above = leaves.filter((e) => {
+      const r = e.getBoundingClientRect();
+      return (
+        Math.abs(r.left - fans.left) < 4 &&
+        r.top < fans.top &&
+        fans.top - r.bottom < 10
+      );
+    });
+    const name = above.length === 1 ? text(above[0]) : "";
+    const again = leaves.some(
+      (e) => text(e) === name && e.getBoundingClientRect().top >= 85,
+    );
+    return name && again ? name : null;
+  }
+  let opened = 0; // 切换店铺 없이 메뉴가 열려 있던 횟수
   for (let i = 0; i < 50; i++) {
+    if (location.pathname.startsWith("/login")) return { error: "menu" };
     if (find(/^切换店铺$/)) break;
+    // 늦게 그려지는 切换店铺를 3초 기다려 본 뒤에 하나뿐인 ID로 본다
+    if (find(/^退出登录$/)) {
+      if (++opened >= 12) break;
+      await sleep(250);
+      continue; // 열린 메뉴를 다시 눌러 닫지 않는다
+    }
     const header =
       find(/^\d+\s*人关注$/) || document.elementFromPoint(innerWidth - 65, 30);
     if (
@@ -625,9 +696,17 @@ async function storeMenu(action, target) {
       header.click();
     await sleep(250);
   }
+  if (!find(/^切换店铺$/)) {
+    const name = find(/^退出登录$/) && single();
+    if (!name) return { error: "menu" };
+    if (action === "switch" && target !== name) return { error: "store" };
+    document.elementFromPoint(innerWidth - 65, 30)?.click();
+    return { names: [name], current: name };
+  }
   const badge = find(/^当前登录$/);
-  if (!badge || !find(/^切换店铺$/)) throw Error("menu");
+  if (!badge || !find(/^切换店铺$/)) return { error: "menu" };
   let rows = [];
+  let few = []; // 판매점이 1~2개뿐인 로그인: 줄 너비까지 같은 것만 판매점으로 본다
   for (
     let node = badge;
     node && node !== document.body;
@@ -641,11 +720,17 @@ async function storeMenu(action, target) {
         text(e) &&
         Math.abs(e.getBoundingClientRect().height - rect.height) < 10,
     );
-    if (peers.length >= 3 && peers.length <= 8) {
+    if (peers.length >= 3 && peers.length <= 30) {
       rows = peers;
       break;
     }
+    const wide = peers.filter(
+      (e) => Math.abs(e.getBoundingClientRect().width - rect.width) < 10,
+    );
+    if (wide.length > few.length) few = wide;
   }
+  if (!rows.length) rows = few;
+  const seen = rows.map(text).join(" / ").slice(0, 200);
   const shops = rows
     .map((el) => ({
       el,
@@ -656,17 +741,18 @@ async function storeMenu(action, target) {
         .trim(),
     }))
     .filter((s) => !s.semi);
+  if (rows.length && !shops.length) return { error: "semi · " + seen };
   if (
-    shops.length !== 3 ||
+    !shops.length ||
     shops.some((s) => !s.name) ||
-    new Set(shops.map((s) => s.name)).size !== 3
+    new Set(shops.map((s) => s.name)).size !== shops.length
   )
-    throw Error("stores");
+    return { error: "stores · " + seen };
   const current = shops.find((s) => s.current)?.name;
   const names = shops.map((s) => s.name);
   if (action === "switch") {
     const shop = shops.find((s) => s.name === target);
-    if (!shop) throw Error("store");
+    if (!shop) return { error: "store" };
     if (!shop.current) {
       setTimeout(() => shop.el.click(), 80);
       return { switching: true };
@@ -1025,7 +1111,8 @@ function confirmExport({ first, count }) {
   return true;
 }
 // 이미 열어 둔 판매자 센터 탭을 우선 쓴다: 같은 창의 탭 → 가장 최근에 본 탭 → 없으면 새 탭
-async function sellerTab(windowId) {
+// fresh: 다른 ID로 다시 로그인했을 수 있으므로 열려 있던 화면을 그대로 읽지 않고 새로 연다
+async function sellerTab(windowId, fresh) {
   // 상품 수집 뒤 상품 목록에 남은 탭도 다시 쓴다(홈으로 돌려보낸다)
   const tabs = await chrome.tabs.query({
     url: [home + "*", ...Object.values(agentPages).map((p) => p + "*")],
@@ -1042,17 +1129,19 @@ async function sellerTab(windowId) {
   // 로그인 화면 등 다른 페이지면 홈으로 보내서 로그인 상태를 확인한다
   return chrome.tabs.update(tab.id, {
     active: true,
-    ...(url === shipping || url.startsWith(home + "main/")
+    ...(!fresh && (url === shipping || url.startsWith(home + "main/"))
       ? {}
       : { url: home }),
   });
 }
 async function run(command, sender) {
+  if (command.action === "diagnose")
+    return { version: chrome.runtime.getManifest().version, shape: lastShape };
   const { action, target } = command;
   const windowId = sender.tab.windowId;
   const tab =
     action === "open"
-      ? await sellerTab(windowId)
+      ? await sellerTab(windowId, command.fresh)
       : await chrome.tabs.get(command.tabId);
   if (
     tab.id === sender.tab.id ||
@@ -1069,28 +1158,75 @@ async function run(command, sender) {
       args,
     });
     if (!out?.result) throw Error(func.name);
+    if (func === storeMenu && out.result.error) throw Error(out.result.error);
     return out.result;
   };
   const path = async () => {
     const state = await chrome.tabs.get(tabId);
     return state.status === "complete" ? state.url?.split(/[?#]/)[0] : "";
   };
+  let logins = 0; // 로그인 화면에서 기다린 횟수
   async function ready() {
     let moved = false;
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < openTries; i++) {
       await wait(400);
       const p = await path();
       if (p === shipping) return;
-      if (!moved && (p === home || p?.startsWith(home + "main/"))) {
+      if (p?.startsWith(loginPage)) {
+        // 사용자가 로그인할 때까지 기다리고, 끝나면 어느 화면으로 가든 목록을 다시 연다
+        if (++logins > loginTries) throw Error("loginWait");
+        i = -1;
+        moved = false;
+      } else if (!moved && p?.startsWith(home)) {
         moved = true;
         await chrome.tabs.update(tabId, { url: shipping });
       }
     }
     throw Error("page");
   }
+  // 로그인이 풀린 목록은 잠깐 열렸다가 로그인 화면으로 넘어가므로, 실패하면 상태를 보고 다시 읽는다
+  async function openMenu() {
+    for (let failed = 0; ; ) {
+      await ready();
+      let reading = true;
+      // 읽던 페이지가 사라지면 답이 오지 않을 수 있어 로그인 화면으로 넘어갔는지 함께 본다
+      const left = async () => {
+        while (reading) {
+          await wait(500);
+          if ((await path())?.startsWith(loginPage)) throw Error("menu");
+        }
+      };
+      try {
+        return await Promise.race([inject(storeMenu, "read", null), left()]);
+      } catch (e) {
+        reading = false;
+        await wait(1000);
+        const { url } = await chrome.tabs.get(tabId);
+        if (url?.startsWith(loginPage)) continue;
+        if (++failed > 1 || e.message.startsWith("semi")) throw e;
+        await chrome.tabs.update(tabId, { url: shipping });
+        await wait(1200);
+      } finally {
+        reading = false;
+      }
+    }
+  }
   if (action === "open") {
-    await ready();
-    return { tabId, ...(await inject(storeMenu, "read", null)) };
+    lastShape = null;
+    try {
+      if (command.fresh) await wait(1200); // 이전 화면을 다 열린 것으로 보지 않도록
+      const menu = await openMenu();
+      return { tabId, fresh: !!command.fresh, ...menu };
+    } catch (e) {
+      lastShape = await inject(menuShape).catch((x) => ({ error: x.message }));
+      throw e;
+    } finally {
+      // 판매점 읽기: 성공하든 실패하든 결과를 볼 수 있게 앱 탭으로 돌아간다
+      if (command.back) {
+        await chrome.tabs.update(sender.tab.id, { active: true });
+        await chrome.windows.update(windowId, { focused: true });
+      }
+    }
   }
   // 상품 기본정보: 판매자 센터에서 판매점을 바꾼 뒤 상품 목록으로 간다
   if (Object.hasOwn(agentPages, action)) {
@@ -1233,7 +1369,7 @@ async function run(command, sender) {
 const localApp = "http://127.0.0.1:4318";
 const webApp = "https://temu.ros2sin2026.workers.dev";
 const localPaths =
-  /^\/api\/(me|latest|log|chrome|details|sync|(products|sales)(\/watch)?|stock)$/;
+  /^\/api\/(me|latest|log|accounts(\/(check|diag))?|chrome|details|sync|(products|sales)(\/watch)?|stock)$/;
 const calls = new Map(); // 답을 기다리는 요청
 async function callLocal(command) {
   const { action, call, path, method, headers, body, file } = command;

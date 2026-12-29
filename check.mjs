@@ -56,9 +56,9 @@ try {
   await togs.nth(1).click();
   await togs.nth(2).click();
   assert.equal(await p.locator(".side .acct .items").count(), 0);
-  await p.locator(".side .navhead:not(.sep)").click();
+  await p.locator(".side nav > .navhead:not(.sep)").click();
   assert.equal(await tabs.count(), 1);
-  await p.locator(".side .navhead:not(.sep)").click();
+  await p.locator(".side nav > .navhead:not(.sep)").click();
   await tabs.first().click();
   assert.equal(await p.locator(".panels").count(), 1);
   await p.waitForSelector("tbody .mono", { timeout: 5000 });
@@ -117,9 +117,13 @@ try {
     "상품 수집",
     "매출 수집",
     "재고 수집",
+    "일괄 수집",
   ]);
   await p.locator(".side .collects .nav", { hasText: "상품 수집" }).click();
-  assert.equal(await p.locator(".pagehead h2").innerText(), "상품 수집");
+  assert.match(
+    await p.locator(".pagehead h2").innerText(),
+    /^계정1\(.+\) · 상품 수집$/,
+  );
   assert.equal(await p.locator(".histtable tbody tr").count(), 3);
   // 판매점별 선택: 체크를 풀면 버튼 문구가 바뀌고, 줄마다 단독 수집 버튼이 있다
   const allBtn = p.getByRole("button", { name: "3개 판매점 모두 수집" });
@@ -137,6 +141,14 @@ try {
   );
   await p.getByRole("button", { name: "직접 선택" }).click();
   assert.equal(await p.locator('.salesbar input[type="date"]').count(), 2);
+  // 일괄 수집: 항목과 판매점을 체크한 만큼 버튼에 표시한다(확장 프로그램이 없으면 꺼짐)
+  await p.locator(".side .collects .nav", { hasText: "일괄 수집" }).click();
+  await p.getByRole("checkbox", { name: "매출 수집" }).uncheck();
+  assert.ok(
+    await p
+      .getByRole("button", { name: "선택한 3개 항목 일괄 수집 · 판매점 3개" })
+      .isDisabled(),
+  );
   await nav("수집 관리").click();
   assert.equal(await p.locator(".aname").count(), 3);
   // 수집 내역: 수집본마다 한 줄, 최근 수집이 맨 위

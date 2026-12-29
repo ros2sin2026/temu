@@ -20,6 +20,7 @@ import { readSales, parseSales } from "./src/salesSheet.js";
 import { sameData } from "./src/salesDays.js";
 import { parseStock } from "./src/stockSheet.js";
 import { verifyStore } from "./src/verify.js";
+import { matchLogin, registerLogin } from "./src/accounts.js";
 import { parseDetail } from "./src/details.js";
 import { I18N } from "./src/i18n.js";
 import { fileURLToPath } from "node:url";
@@ -33,6 +34,7 @@ const productFolder = folder + "/products";
 const detailFolder = folder + "/details";
 const salesFolder = folder + "/sales";
 const stockFolder = folder + "/stock";
+const accountFolder = "account"; // 로그인 ID마다 JSON 파일 하나(비밀번호는 넣지 않는다)
 const dev = process.argv.includes("--dev");
 const vite =
   dev &&
@@ -121,6 +123,51 @@ const collectedAt = (file) => {
   const m = /(\d{4}-\d\d-\d\d)-(\d\d)(\d\d)(\d\d)\d{3}\.xlsx$/.exec(file);
   return m ? m[1] + " " + m[2] + ":" + m[3] + ":" + m[4] : "";
 };
+// 등록한 Temu 로그인 ID와 판매점
+async function logins() {
+  const files = (await readdir(accountFolder)).filter((f) =>
+    /^[^.].*\.json$/.test(f),
+  );
+  const list = await Promise.all(
+    files.map(async (f) => {
+      try {
+        const { stores } = JSON.parse(
+          await readFile(join(accountFolder, f), "utf8"),
+        );
+        if (!stores.every((s) => validName(s.name) && Number.isInteger(s.no)))
+          throw Error("stores");
+        return { id: f.slice(0, -5), stores };
+      } catch (e) {
+        throw Error("loginFile · account/" + f + " · " + e.message);
+      }
+    }),
+  );
+  const first = (l) => Math.min(...l.stores.map((s) => s.no));
+  return list.sort((a, b) => first(a) - first(b));
+}
+async function readJson(req) {
+  let text = "";
+  for await (const chunk of req) {
+    text += chunk;
+    if (text.length > 20000) throw Error("too large");
+  }
+  return JSON.parse(text);
+}
+const storeNames = (body) => {
+  if (!Array.isArray(body?.names) || !body.names.every(validName))
+    throw Error("stores");
+  return body.names;
+};
+async function saveLogin(body) {
+  const login = registerLogin(await logins(), body?.id, storeNames(body));
+  const file = join(accountFolder, login.id + ".json");
+  await writeFile(file + ".tmp", JSON.stringify(login, null, 2) + "\n", {
+    mode: 0o600,
+  });
+  await rename(file + ".tmp", file);
+  log("로그인 ID 등록 ·", login.id, "· 판매점 " + login.stores.length + "개");
+  return login;
+}
 // 화면에서 읽은 발송서별 상품 정보(판매점마다 시간순으로 합침)
 async function storeDetails() {
   const out = new Map();
@@ -245,6 +292,12 @@ async function latest() {
   }
   if (!stores.size) return latestSingle();
   const details = await storeDetails();
+  // 로그인 ID는 웹에도 올라가는 이 자료에 넣지 않고 계정 번호만 붙인다
+  const numbers = new Map(
+    (await logins()).flatMap((l, i) =>
+      l.stores.map((s) => [s.name, { no: s.no, login: i + 1 }]),
+    ),
+  );
   const accounts = await Promise.all(
     [...stores].map(async ([name, list]) => {
       const rows = new Map();
@@ -273,6 +326,7 @@ async function latest() {
       }
       return {
         name,
+        ...numbers.get(name), // no: 계정 번호, login: 몇 번째 로그인인지
         file: list.at(-1),
         files: list.length,
         history,
@@ -732,6 +786,7 @@ async function watchChrome(res, store) {
     await rm(tmp, { force: true });
   }
 }
+await mkdir(accountFolder, { recursive: true, mode: 0o700 });
 await mkdir(productFolder, { recursive: true, mode: 0o700 });
 await mkdir(detailFolder, { recursive: true, mode: 0o700 });
 await mkdir(salesFolder, { recursive: true, mode: 0o700 });
@@ -786,6 +841,46 @@ const server = createServer(async (req, res) => {
           return reply(200, { ok: true });
         } catch (e) {
           log("  웹에 올리지 못함 ·", e.message);
+          return reply(422, { error: e.message });
+        }
+      }
+      // 로그인 ID는 전화번호일 수 있어 목록도 관리자에게만 보인다
+      if (path === "/api/accounts" && !isAdmin(req))
+        return reply(401, { error: "login" });
+      if (path === "/api/accounts" && req.method === "GET")
+        return reply(200, await logins());
+      if (path === "/api/accounts" && req.method === "POST" && trusted) {
+        try {
+          return reply(200, await saveLogin(await readJson(req)));
+        } catch (e) {
+          return reply(422, { error: e.message });
+        }
+      }
+      // 판매점 읽기 결과(최근 것 하나): 실패하면 어느 화면에서 막혔는지 본다
+      if (path === "/api/accounts/diag" && req.method === "POST" && trusted) {
+        let text = "";
+        for await (const chunk of req) {
+          text += chunk;
+          if (text.length > 100000) return reply(413, {});
+        }
+        const body = { at: stamp(), ...JSON.parse(text) };
+        log("판매점 읽기 ·", body.failed || (body.names || []).join(" / "));
+        await writeFile(
+          join(accountFolder, ".diag.json"),
+          JSON.stringify(body, null, 1),
+          { mode: 0o600 },
+        );
+        return reply(200, {});
+      }
+      // 수집 전: 지금 Chrome에 로그인된 판매점들이 등록된 로그인 ID와 맞는지 본다
+      if (path === "/api/accounts/check" && req.method === "POST" && trusted) {
+        try {
+          const names = storeNames(await readJson(req));
+          const { id } = matchLogin(await logins(), names);
+          log("로그인 ID 확인 ·", id);
+          return reply(200, { id });
+        } catch (e) {
+          log("로그인 ID 확인 실패 ·", e.message);
           return reply(422, { error: e.message });
         }
       }

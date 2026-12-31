@@ -23,6 +23,9 @@ import { AccountPick } from "./AccountPick.jsx";
 import { CollectStats } from "./CollectStats.jsx";
 import { PageCount } from "./PageCount.jsx";
 import { AutoSync } from "./AutoSync.jsx";
+import { Bell } from "./Bell.jsx";
+import { shortages } from "./stockSheet";
+import { lastRows, savedTimes } from "./lastCollect";
 import { BatchCollect } from "./BatchCollect.jsx";
 import { CLOUD, LOCAL_APP, local, localState } from "./local";
 import { buildIndex, matchDetail } from "./match";
@@ -702,9 +705,10 @@ function ThemeSwitch({ lang }) {
     </button>
   );
 }
-function Controls({ lang, setLang, role, fixed }) {
+function Controls({ lang, setLang, role, fixed, children }) {
   return (
     <div className="controls">
+      {children}
       <ThemeSwitch lang={lang} />
       {!fixed && (
         <div className="lang">
@@ -733,6 +737,8 @@ function Controls({ lang, setLang, role, fixed }) {
     </div>
   );
 }
+// 계정 배경색 번호(1~5를 돌아가며 쓴다). 미등록 자료는 색이 없다
+const toneOf = (no) => (no ? ((no - 1) % 5) + 1 : undefined);
 function Sidebar({
   accounts,
   active,
@@ -836,7 +842,7 @@ function Sidebar({
         {can("accounts") &&
           views.length > 0 &&
           loginGroups.map(([no, list]) => (
-            <React.Fragment key={"login" + no}>
+            <div className="loginbox" data-tone={toneOf(no)} key={"login" + no}>
               <button
                 className="navhead"
                 aria-expanded={!folded.includes(no)}
@@ -857,7 +863,7 @@ function Sidebar({
                   {list.map((id) => scope(id))}
                 </div>
               )}
-            </React.Fragment>
+            </div>
           ))}
         {collects.length > 0 && (
           <button
@@ -880,7 +886,7 @@ function Sidebar({
         {collects.length > 0 &&
           collectOpen &&
           loginNos.map((no) => (
-            <div className="collectlogin" key={no}>
+            <div className="collectlogin" data-tone={toneOf(no)} key={no}>
               {no > 0 && (
                 <button
                   className="navhead"
@@ -930,6 +936,14 @@ function Sidebar({
     </aside>
   );
 }
+const RECORDS = "temu-last-collect";
+const readRecords = () => {
+  try {
+    return JSON.parse(localStorage.getItem(RECORDS)) || {};
+  } catch {
+    return {};
+  }
+};
 const langKey = (me) => "temu-lang:" + me.id + ":" + me.lang;
 function App() {
   const [view, setView] = useState("orders"); // 대시보드 도표는 발주 관리 안에 있다
@@ -949,6 +963,12 @@ function App() {
     [msg, setMsg] = useState(""),
     [error, setError] = useState(""),
     [over, setOver] = useState(false);
+  // 대시보드에서 한 일(자료 열기·엑셀 내보내기·파일 올리기)의 실패만 대시보드에도 보여 준다
+  const [dashFail, setDashFail] = useState("");
+  const failHere = (text) => {
+    setError(text);
+    setDashFail(text);
+  };
   const input = useRef();
   const [sideOpen, setSideOpen] = useState(
     () => localStorage.getItem("temu-side") !== "closed",
@@ -1186,6 +1206,7 @@ function App() {
       const collecting = action === "collect";
       if (collecting && connected) {
         const done = await collectOne("orders", [], { mode, pages });
+        remember("orders", done);
         setMsg(done.msg);
         setError(done.error);
         return await publish();
@@ -1258,7 +1279,7 @@ function App() {
             e.message.slice(12) +
             ")",
         );
-      setError(
+      (action === "latest" ? failHere : setError)(
         action === "latest"
           ? ko
             ? "저장된 자료를 열지 못했습니다."
@@ -1299,6 +1320,7 @@ function App() {
   useEffect(() => {
     loadStock();
   }, []);
+  const lowStock = useMemo(() => shortages(stock, products), [stock, products]);
   // 로그인 ID 문제는 어느 수집에서나 같은 말로 알린다
   const collectError = (e) => loginError(L, e) || L.prod.collectFailed(e);
   // 등록한 Temu 로그인 ID(관리자만). 아직 수집하지 않은 판매점도 수집 화면에 나오게 한다
@@ -1462,11 +1484,31 @@ function App() {
       };
     }
   }
+  // 계정별 항목의 마지막 수집 결과. 새로고침해도 일괄 수집 화면에 남게 이 브라우저에 둔다
+  const [records, setRecords] = useState(readRecords);
+  function remember(kind, done) {
+    const item = {
+      state: done.error ? "bad" : "ok",
+      // 끝난 시각(한국 시간), 예: 2026-12-31 14:05
+      at: new Date(Date.now() + 9 * 3600000)
+        .toISOString()
+        .slice(0, 16)
+        .replace("T", " "),
+      text: [done.msg, done.error].filter(Boolean).join("\n"),
+    };
+    const id = logins[login - 1]?.id || "";
+    const all = readRecords();
+    const next = { ...all, [id]: { ...all[id], [kind]: item } };
+    localStorage.setItem(RECORDS, JSON.stringify(next));
+    setRecords(next);
+    return item;
+  }
   async function collectNow(kind, only, options) {
     setBusy(kind);
     setError("");
     try {
       const done = await collectOne(kind, only, options);
+      remember(kind, done);
       setMsg(done.msg);
       setError(done.error);
       await publish();
@@ -1492,8 +1534,7 @@ function App() {
           options,
           i + 1 + "/" + items.length + " · ",
         );
-        item.state = done.error ? "bad" : "ok";
-        item.text = [done.msg, done.error].filter(Boolean).join("\n");
+        Object.assign(item, remember(item.kind, done));
         if (done.stop) {
           for (const rest of items.slice(i + 1)) rest.state = "skip";
           show();
@@ -1509,8 +1550,8 @@ function App() {
   }
   async function uploadProducts(file, id) {
     const name = storeName(id || "");
-    if (!name) return setError(L.prod.pickAccount);
-    if (CLOUD && !connected) return setError(L.bridge.needed);
+    if (!name) return failHere(L.prod.pickAccount);
+    if (CLOUD && !connected) return failHere(L.bridge.needed);
     setBusy("upload");
     setError("");
     setMsg("");
@@ -1530,7 +1571,7 @@ function App() {
       setProducts((prev) => ({ ...prev, [name]: data }));
       setMsg(L.prod.saved(data.file));
     } catch {
-      setError(L.prod.failed + " (" + file.name + ")");
+      failHere(L.prod.failed + " (" + file.name + ")");
     } finally {
       if (saved) await publish(storeLogin.get(name));
       setBusy("");
@@ -1545,6 +1586,7 @@ function App() {
     setError("");
     setMsg("");
     setBusy("upload");
+    const failed = [];
     try {
       const { parseExcel } = await import("./workbook");
       const { isProductSheet } = await import("./productSheet");
@@ -1559,7 +1601,8 @@ function App() {
           }
           add({ file: f.name, ...parseExcel(bytes, L) }, "file:" + f.name);
         } catch (e) {
-          setError((prev) => prev + " " + f.name + " " + e.message);
+          failed.push(f.name + " " + e.message);
+          failHere(failed.join("\n"));
         }
     } finally {
       setBusy("");
@@ -1640,10 +1683,15 @@ function App() {
       const day = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
       downloadOrders(rows, E, L.exportName(day, rows.length));
     } catch (e) {
-      setError(L.exportFailed + " (" + e.message + ")");
+      failHere(L.exportFailed + " (" + e.message + ")");
     }
   }
   const noScope = !ITEMS.includes(view); // 수집·관리자 화면은 판매점과 상관없다
+  const shownError = noScope
+    ? error
+    : dashFail && error.includes(dashFail)
+      ? dashFail
+      : "";
   const lastAll = accounts
     .map((a) => a.history?.at(-1)?.at || "")
     .sort()
@@ -1802,7 +1850,15 @@ function App() {
           <Controls
             {...{ lang, setLang: chooseLang, role }}
             fixed={me.langOnly}
-          />
+          >
+            {views.includes("inventory") && (
+              <Bell
+                L={L}
+                list={lowStock}
+                alias={(name) => (can("accounts") ? aliasOf(L, name) : "")}
+              />
+            )}
+          </Controls>
         </div>
         {!noScope && can("accounts") && loginGroups.length > 1 && (
           <AccountPick
@@ -1835,9 +1891,10 @@ function App() {
               {msg}
             </p>
           )}
-        {error && (
+        {/* 수집에서 난 오류는 수집 화면에서만 보인다 */}
+        {shownError && (
           <p id="msg" role="alert">
-            {error}
+            {shownError}
           </p>
         )}
         {CLOUD &&
@@ -2131,7 +2188,16 @@ function App() {
             {...{ L, connected, busy, msg }}
             names={collectNames({})}
             alias={(name) => aliasOf(L, name)}
-            log={batchLog.login === login ? batchLog.items : []}
+            rows={lastRows(
+              batchLog.login === login ? batchLog.items : [],
+              records[logins[login - 1]?.id || ""] || {},
+              savedTimes(collectNames({}), {
+                accounts,
+                products,
+                sales,
+                stock,
+              }),
+            )}
             onCollect={collectBatch}
           />
         ) : view === "collectStock" ? (

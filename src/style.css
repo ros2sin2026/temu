@@ -1169,6 +1169,10 @@ th button[data-dir="-1"]::after {
   background: none;
   padding: 7px 12px;
 }
+.acctpick button svg {
+  margin-right: 6px;
+  vertical-align: -3px;
+}
 .acctpick .acctall,
 .acctchip {
   border: 1px solid var(--line);
@@ -2370,6 +2374,40 @@ button.pair .name,
   width: 100%;
   margin: 2px 0;
 }
+/* 왼쪽 메뉴: 계정마다 다른 배경색. 대시보드와 수집 관리에서 같은 계정은 같은 색 */
+.loginbox,
+.collectlogin {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.side [data-tone] {
+  --hover: rgb(255 255 255 / 14%);
+  --muted: #d3deee;
+  margin-top: 6px;
+  padding: 4px;
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--tone) 34%, var(--side));
+}
+.side [data-tone] .navhead {
+  margin: 0;
+  color: var(--fg);
+}
+[data-tone="1"] {
+  --tone: #2fb5c0;
+}
+[data-tone="2"] {
+  --tone: #9a7bff;
+}
+[data-tone="3"] {
+  --tone: #f08a5a;
+}
+[data-tone="4"] {
+  --tone: #b5c24a;
+}
+[data-tone="5"] {
+  --tone: #d972d0;
+}
 /* 일괄 수집 */
 .batch {
   display: flex;
@@ -2431,6 +2469,17 @@ button.pair .name,
 }
 .batchlog td {
   white-space: pre-line;
+}
+.batchlog caption {
+  padding: 12px 10px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+.batchlog .none,
+.batchlog .at {
+  color: var(--muted);
+  white-space: nowrap;
 }
 .batchlog .bad {
   color: var(--accent);
@@ -2651,4 +2700,94 @@ button.pair .name,
 }
 .linekeys line {
   stroke-width: 2.5;
+}
+
+/* 알림벨 */
+.bell {
+  position: relative;
+}
+.bellbtn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  cursor: pointer;
+}
+.bellbtn:hover {
+  background: var(--hover);
+}
+.bellcount {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  box-sizing: border-box;
+  min-width: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  color: var(--surface);
+  background: var(--error);
+  border-radius: 9px;
+}
+.bellpop {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 360px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 14px 16px;
+  font-size: 13px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+.bellhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.bellpop ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bellpop li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.bellpop ul,
+.bellpop > p {
+  margin: 10px 0 0;
+}
+.bellpop li b {
+  color: var(--error);
+}
+.bellpop li p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .bellpop {
+    position: fixed;
+    top: 72px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+}
+/* 좁은 휴대폰: 오른쪽 위 버튼과 겹치지 않게 앱 이름은 감추고 로고만 둔다 */
+@media (max-width: 480px) {
+  .side h1 {
+    font-size: 0;
+  }
 }

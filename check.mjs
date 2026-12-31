@@ -61,9 +61,9 @@ try {
   await togs.nth(1).click();
   await togs.nth(2).click();
   assert.equal(await p.locator(".side .acct .items").count(), 0);
-  await p.locator(".side nav > .navhead:not(.sep)").click();
+  await p.locator(".side .loginbox .navhead").click();
   assert.equal(await tabs.count(), 1);
-  await p.locator(".side nav > .navhead:not(.sep)").click();
+  await p.locator(".side .loginbox .navhead").click();
   await tabs.first().click();
   assert.equal(await p.locator(".panels").count(), 1);
   await p.waitForSelector("tbody .mono", { timeout: 5000 });
@@ -213,7 +213,7 @@ try {
   await p.getByRole("checkbox", { name: "매출 수집" }).uncheck();
   assert.ok(
     await p
-      .getByRole("button", { name: "선택한 3개 항목 일괄 수집 · 판매점 3개" })
+      .getByRole("button", { name: "선택한 2개 항목 일괄 수집 · 판매점 3개" })
       .isDisabled(),
   );
   await nav("수집 관리").click();

@@ -45,3 +45,32 @@ export const stockState = (r) =>
     : r.days > 7
       ? "good"
       : "other";
+// 알림벨에 띄울 재고 부족 SKU: 재고 상황이 긴급인 것만, 판매 가능 일수가 짧은 순서로
+export function shortages(stock, products) {
+  return Object.entries(stock)
+    .flatMap(([store, info]) => {
+      const goods = products[store]?.items || [];
+      return parseStock({
+        head: info.head,
+        rows: (info.items || []).map((r) => r.cells),
+      })
+        .items.filter((r) => stockState(r) === "urgent")
+        .map((r) => {
+          const exact = goods.find((x) => r.sku && x.sku === r.sku);
+          const p = exact || goods.find((x) => r.skc && x.skc === r.skc);
+          return {
+            // 재고를 다시 수집하면 파일이 바뀌어, 아직 부족한 SKU는 새 알림이 된다
+            id: [store, r.sku || r.skc, info.file].join("|"),
+            store,
+            sku: r.sku,
+            title: p?.title || "",
+            spec: exact ? [exact.s1, exact.s2].filter(Boolean).join(" ") : "",
+            stock: r.stock,
+            days: r.days,
+          };
+        });
+    })
+    .sort(
+      (a, b) => (a.stock === 0 ? 0 : a.days) - (b.stock === 0 ? 0 : b.days),
+    );
+}

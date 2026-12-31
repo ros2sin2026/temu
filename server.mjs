@@ -16,6 +16,14 @@ import { parseProducts, isProductSheet } from "./src/productSheet.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { LOGIN_PAGE } from "./worker/login.js";
 import { upload } from "./upload.mjs";
+import {
+  organizeAccounts,
+  readLogins,
+  readOff,
+  writeLogin,
+  writeOff,
+} from "./accountFiles.mjs";
+import { folderFor, listFiles, organize } from "./collections.mjs";
 import { readSales, parseSales } from "./src/salesSheet.js";
 import {
   createdRange,
@@ -37,11 +45,11 @@ const port = Number(process.env.PORT) || 4318,
   host = "127.0.0.1",
   origin = "http://" + host + ":" + port;
 const folder = "collections";
-const productFolder = folder + "/products";
-const detailFolder = folder + "/details";
-const salesFolder = folder + "/sales";
-const stockFolder = folder + "/stock";
-const accountFolder = "account"; // 로그인 ID마다 JSON 파일 하나(비밀번호는 넣지 않는다)
+// 판매점 파일은 그 판매점이 등록된 로그인 ID 폴더에 저장하고, 읽을 때는 모든 계정을 함께 읽는다
+const files = (kind) => listFiles(folder, kind);
+const pathFor = async (kind, name, file) =>
+  join(await folderFor(folder, await logins(), name, kind), file);
+const accountFolder = "account"; // 로그인 ID마다 폴더 하나(비밀번호는 넣지 않는다)
 const dev = process.argv.includes("--dev");
 const vite =
   dev &&
@@ -131,27 +139,8 @@ const collectedAt = (file) => {
   return m ? m[1] + " " + m[2] + ":" + m[3] + ":" + m[4] : "";
 };
 // 등록한 Temu 로그인 ID와 판매점
-async function logins() {
-  const files = (await readdir(accountFolder)).filter((f) =>
-    /^[^.].*\.json$/.test(f),
-  );
-  const list = await Promise.all(
-    files.map(async (f) => {
-      try {
-        const { stores } = JSON.parse(
-          await readFile(join(accountFolder, f), "utf8"),
-        );
-        if (!stores.every((s) => validName(s.name) && Number.isInteger(s.no)))
-          throw Error("stores");
-        return { id: f.slice(0, -5), stores };
-      } catch (e) {
-        throw Error("loginFile · account/" + f + " · " + e.message);
-      }
-    }),
-  );
-  const first = (l) => Math.min(...l.stores.map((s) => s.no));
-  return list.sort((a, b) => first(a) - first(b));
-}
+const logins = () =>
+  readLogins(accountFolder, (s) => validName(s.name) && Number.isInteger(s.no));
 async function readJson(req) {
   let text = "";
   for await (const chunk of req) {
@@ -167,24 +156,16 @@ const storeNames = (body) => {
 };
 async function saveLogin(body) {
   const login = registerLogin(await logins(), body?.id, storeNames(body));
-  const file = join(accountFolder, login.id + ".json");
-  await writeFile(file + ".tmp", JSON.stringify(login, null, 2) + "\n", {
-    mode: 0o600,
-  });
-  await rename(file + ".tmp", file);
+  await writeLogin(accountFolder, login);
+  await tidy(); // 등록 전에 받아 둔 파일을 새 계정 폴더로
   log("로그인 ID 등록 ·", login.id, "· 판매점 " + login.stores.length + "개");
   return login;
 }
-// 자동 싱크를 끈 로그인 ID. 파일이 없으면 모두 켜진 상태다
-const syncFile = join(accountFolder, ".sync.json");
 async function syncState() {
-  let off = [];
-  try {
-    off = JSON.parse(await readFile(syncFile, "utf8")).off;
-  } catch (e) {
-    if (e.code !== "ENOENT") throw Error("syncFile · " + e.message);
-  }
-  return { ready: !!process.env.CLOUD_URL, off };
+  return {
+    ready: !!process.env.CLOUD_URL,
+    off: await readOff(accountFolder, await logins()),
+  };
 }
 // 여러 창에서 동시에 끝나도 한 번에 하나씩 올려, 먼저 읽은 자료가 나중 자료를 덮지 않게 한다
 let syncing = Promise.resolve();
@@ -211,12 +192,10 @@ function syncWeb(login) {
 // 화면에서 읽은 발송서별 상품 정보(판매점마다 시간순으로 합침)
 async function storeDetails() {
   const out = new Map();
-  for (const file of (await readdir(detailFolder)).sort()) {
+  for (const { file, path } of await files("details")) {
     const match = /^(.+)__\d{4}-\d\d-\d\d-\d{9}\.json$/.exec(file);
     if (!match) continue;
-    const { rows } = JSON.parse(
-      await readFile(join(detailFolder, file), "utf8"),
-    );
+    const { rows } = JSON.parse(await readFile(path, "utf8"));
     const map = out.get(match[1]) || {};
     for (const row of rows) {
       // 이번에 包裹详情을 건너뛴 행은 예전에 읽어 둔 내용을 이어서 쓴다
@@ -288,17 +267,16 @@ async function saveDetails(req) {
   // 화면 구조 진단(가장 최근 것 하나만 유지)
   if (body.diag)
     await writeFile(
-      join(detailFolder, ".diag-" + body.name + ".json"),
+      await pathFor("details", body.name, ".diag-" + body.name + ".json"),
       JSON.stringify(body.diag, null, 1),
       { mode: 0o600 },
     );
   // 직전 저장본과 같으면 다시 저장하지 않는다
-  const prev = (await readdir(detailFolder))
-    .filter((f) => f.startsWith(body.name + "__"))
-    .sort()
+  const prev = (await files("details"))
+    .filter((f) => f.file.startsWith(body.name + "__"))
     .at(-1);
   if (prev) {
-    const old = JSON.parse(await readFile(join(detailFolder, prev), "utf8"));
+    const old = JSON.parse(await readFile(prev.path, "utf8"));
     if (JSON.stringify(old.rows) === JSON.stringify(rows)) {
       log("  변경 없음 · 저장 안 함");
       return {
@@ -310,7 +288,9 @@ async function saveDetails(req) {
     }
   }
   const file = body.name + "__" + stamp() + ".json";
-  await writeFile(join(detailFolder, file), json, { mode: 0o600 });
+  await writeFile(await pathFor("details", body.name, file), json, {
+    mode: 0o600,
+  });
   log("  저장 ·", "details/" + file);
   return {
     rows: rows.length,
@@ -322,13 +302,13 @@ async function saveDetails(req) {
 }
 // 판매점마다 모든 수집본을 합친다. 같은 발송서 번호는 최근 수집본의 값(상태 등)을 쓴다.
 async function latest() {
-  const files = await readdir(folder);
   const stores = new Map();
-  for (const file of files.sort()) {
+  for (const { file, path } of await files("orders")) {
     const match = /^(.+)__([0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{9})\.xlsx$/.exec(
       file,
     );
-    if (match) stores.set(match[1], [...(stores.get(match[1]) || []), file]);
+    if (match)
+      stores.set(match[1], [...(stores.get(match[1]) || []), { file, path }]);
   }
   if (!stores.size) return latestSingle();
   const details = await storeDetails();
@@ -343,8 +323,8 @@ async function latest() {
       const rows = new Map();
       const history = [];
       let dup = 0;
-      for (const file of list) {
-        const data = parseExcel(await readFile(join(folder, file)), I18N.ko);
+      for (const { file, path } of list) {
+        const data = parseExcel(await readFile(path), I18N.ko);
         let added = 0,
           changed = 0;
         for (const r of data.raw) {
@@ -368,7 +348,7 @@ async function latest() {
       return {
         name,
         ...numbers.get(name), // no: 계정 번호, login: 몇 번째 로그인인지
-        file: list.at(-1),
+        file: list.at(-1).file,
         files: list.length,
         history,
         details: details.get(name) || {},
@@ -382,13 +362,11 @@ async function latest() {
   return { accounts, conflicts: conflictsOf(accounts) };
 }
 async function latestSingle() {
-  const files = await readdir(folder);
-  const file = files
-    .filter((f) => /^\d{4}-\d\d-\d\d-\d{9}\.xlsx$/.test(f))
-    .sort()
+  const last = (await files("orders"))
+    .filter((f) => /^\d{4}-\d\d-\d\d-\d{9}\.xlsx$/.test(f.file))
     .pop();
-  if (!file) return null;
-  const path = join(folder, file);
+  if (!last) return null;
+  const { file, path } = last;
   try {
     return { file: file || path, ...parseExcel(await readFile(path), I18N.ko) };
   } catch (e) {
@@ -399,16 +377,13 @@ async function latestSingle() {
 // 계정(판매점)마다 가장 최근 상품 기본정보 파일 하나
 async function products() {
   const latestFile = new Map();
-  for (const file of (await readdir(productFolder)).sort()) {
+  for (const { file, path } of await files("products")) {
     const match = /^(.+)__\d{4}-\d\d-\d\d-\d{9}\.xlsx$/.exec(file);
-    if (match) latestFile.set(match[1], file);
+    if (match) latestFile.set(match[1], { file, path });
   }
   const out = {};
-  for (const [name, file] of latestFile)
-    out[name] = {
-      file,
-      ...parseProducts(await readFile(join(productFolder, file))),
-    };
+  for (const [name, { file, path }] of latestFile)
+    out[name] = { file, ...parseProducts(await readFile(path)) };
   return out;
 }
 const stamp = () =>
@@ -428,7 +403,9 @@ async function saveProducts(req, name) {
   const bytes = Buffer.concat(chunks);
   const data = parseProducts(bytes);
   const file = name + "__" + stamp() + ".xlsx";
-  await writeFile(join(productFolder, file), bytes, { mode: 0o600 });
+  await writeFile(await pathFor("products", name, file), bytes, {
+    mode: 0o600,
+  });
   return { file, ...data };
 }
 // 내려받은 상품 기본정보가 정말 그 판매점 것인지: 발송서 화면에서 읽어 둔 SKC와 겹치는지 본다.
@@ -451,8 +428,9 @@ async function verifyProducts(bytes, name, shopSeen) {
   );
   const hash = createHash("sha256").update(bytes).digest("hex");
   let same = null;
+  const paths = new Map((await files("products")).map((f) => [f.file, f.path]));
   for (const [store, info] of Object.entries(await products())) {
-    const old = await readFile(join(productFolder, info.file));
+    const old = await readFile(paths.get(info.file));
     if (createHash("sha256").update(old).digest("hex") === hash) {
       same = store;
       if (store !== name) break;
@@ -503,7 +481,9 @@ async function watchProducts(res, name, shopSeen) {
           return res.end(JSON.stringify({ name, unchanged: true, items }));
         }
         const file = name + "__" + stamp() + ".xlsx";
-        await writeFile(join(productFolder, file), bytes, { mode: 0o600 });
+        await writeFile(await pathFor("products", name, file), bytes, {
+          mode: 0o600,
+        });
         log("  저장 ·", file);
         return res.end(JSON.stringify({ name, file, items }));
       }
@@ -540,12 +520,12 @@ async function knownIds() {
 // 매출(마케팅 데이터) 수집본: 판매점마다 저장한 파일 목록
 async function sales() {
   const out = {};
-  for (const file of (await readdir(salesFolder)).sort()) {
+  for (const { file, path } of await files("sales")) {
     const m = /^(.+)__(\d{4}-\d\d-\d\d-\d{9})(?:__(.+))?\.xlsx$/.exec(file);
     if (!m) continue;
     let info = { head: [], items: [] };
     try {
-      info = parseSales(await readFile(join(salesFolder, file)));
+      info = parseSales(await readFile(path));
     } catch {}
     (out[m[1]] ||= []).push({
       file,
@@ -561,13 +541,13 @@ async function sales() {
 // 재고: 판매점마다 가장 최근에 읽은 화면 자료
 async function stock() {
   const newest = new Map();
-  for (const file of (await readdir(stockFolder)).sort()) {
+  for (const { file, path } of await files("stock")) {
     const m = /^(.+)__\d{4}-\d\d-\d\d-\d{9}\.json$/.exec(file);
-    if (m) newest.set(m[1], file);
+    if (m) newest.set(m[1], { file, path });
   }
   const out = {};
-  for (const [name, file] of newest) {
-    const body = JSON.parse(await readFile(join(stockFolder, file), "utf8"));
+  for (const [name, { file, path }] of newest) {
+    const body = JSON.parse(await readFile(path, "utf8"));
     out[name] = { file, total: body.total, ...parseStock(body) };
   }
   return out;
@@ -578,14 +558,14 @@ async function stats() {
     a.history.map((h) => ({ kind: "orders", name: a.name, ...h })),
   );
   // read: 파일 내용 -> { rows, from, to }. 날짜가 없으면 파일 이름의 기간을 쓴다
-  const add = async (kind, dir, read) => {
-    for (const file of await readdir(dir)) {
+  const add = async (kind, source, read) => {
+    for (const { file, path } of await files(source)) {
       const info = savedFile(file);
       if (!info) continue;
       const [from = "", to = from] = info.period.split("~");
       const event = { kind, name: info.name, at: info.at, from, to, file };
       try {
-        Object.assign(event, read(await readFile(join(dir, file)), info));
+        Object.assign(event, read(await readFile(path), info));
       } catch {
         event.rows = null;
       }
@@ -593,16 +573,16 @@ async function stats() {
     }
   };
   const lines = (bytes) => JSON.parse(bytes.toString("utf8")).rows.length;
-  await add("details", detailFolder, (b) => ({ rows: lines(b) }));
-  await add("goods", productFolder, (b) => {
+  await add("details", "details", (b) => ({ rows: lines(b) }));
+  await add("goods", "products", (b) => {
     const { items } = parseProducts(b);
     return { rows: items.length, ...productRange(items) };
   });
-  await add("sales", salesFolder, (b) => ({
+  await add("sales", "sales", (b) => ({
     rows: parseSales(b).items.length,
   }));
   // 재고는 화면을 읽은 순간의 자료라 수집한 날이 곧 자료의 날짜다
-  await add("stock", stockFolder, (b, { at }) => {
+  await add("stock", "stock", (b, { at }) => {
     const day = at.slice(0, 10);
     const { items } = parseStock(JSON.parse(b.toString("utf8")));
     return { rows: items.length, from: day, to: day, stock: stockSum(items) };
@@ -622,7 +602,7 @@ async function saveStock(req) {
   const { name } = body;
   // 화면 구조 확인용(판매점마다 가장 최근 것 하나)
   await writeFile(
-    join(stockFolder, ".diag-" + name + ".json"),
+    await pathFor("stock", name, ".diag-" + name + ".json"),
     JSON.stringify(body.diag || null, null, 1).slice(0, 200000),
     { mode: 0o600 },
   );
@@ -659,7 +639,7 @@ async function saveStock(req) {
     throw Error("unverified · 이 판매점 자료인지 확인할 수 없습니다");
   const file = name + "__" + stamp() + ".json";
   await writeFile(
-    join(stockFolder, file),
+    await pathFor("stock", name, file),
     JSON.stringify({ name, head, rows, total }),
     { mode: 0o600 },
   );
@@ -726,7 +706,9 @@ async function watchSales(res, name, shopSeen, period) {
         );
         if (same) throw Error("salesSame · " + same.period);
         const file = name + "__" + stamp() + (tag ? "__" + tag : "") + ".xlsx";
-        await writeFile(join(salesFolder, file), bytes, { mode: 0o600 });
+        await writeFile(await pathFor("sales", name, file), bytes, {
+          mode: 0o600,
+        });
         log("  저장 ·", file);
         return res.end(
           JSON.stringify({
@@ -753,10 +735,10 @@ const validName = (name) =>
 // 판매점별 기존 수집본의 발송서 번호와 가장 늦은 생성 시각
 async function knownStores() {
   const known = new Map();
-  for (const file of (await readdir(folder)).sort()) {
+  for (const { file, path } of await files("orders")) {
     const match = /^(.+)__\d{4}-\d\d-\d\d-\d{9}\.xlsx$/.exec(file);
     if (!match) continue;
-    const { raw } = parseExcel(await readFile(join(folder, file)), I18N.ko);
+    const { raw } = parseExcel(await readFile(path), I18N.ko);
     const k = known.get(match[1]) || {
       ids: new Set(),
       status: new Map(),
@@ -819,7 +801,7 @@ async function save(tmp, store) {
       .replace("T", "-")
       .replace(/[:.]/g, "") +
     ".xlsx";
-  await rename(tmp, folder + "/" + file);
+  await rename(tmp, await pathFor("orders", name, file));
   log("  저장 ·", file);
   return { file, name, matched, added, changed, ...data };
 }
@@ -862,10 +844,21 @@ async function watchChrome(res, store) {
   }
 }
 await mkdir(accountFolder, { recursive: true, mode: 0o700 });
-await mkdir(productFolder, { recursive: true, mode: 0o700 });
-await mkdir(detailFolder, { recursive: true, mode: 0o700 });
-await mkdir(salesFolder, { recursive: true, mode: 0o700 });
-await mkdir(stockFolder, { recursive: true, mode: 0o700 });
+await mkdir(folder, { recursive: true, mode: 0o700 });
+// account와 collections의 예전 파일을 계정 폴더로 옮긴다. 실패해도 예전 위치를 함께 읽으므로 앱은 쓸 수 있다
+async function tidy() {
+  try {
+    const list = await logins();
+    if (await organizeAccounts(accountFolder, list))
+      log("계정 정보를 계정별 폴더로 옮겼습니다.");
+    const { moved, kept } = await organize(folder, list);
+    if (moved) log("수집 파일 " + moved + "개를 계정별 폴더로 옮겼습니다.");
+    for (const path of kept) log("같은 이름이 있어 옮기지 않음 ·", path);
+  } catch (e) {
+    log("계정별 폴더로 옮기지 못함 ·", e.message);
+  }
+}
+let ready = Promise.resolve(); // 파일을 옮기는 동안에는 자료를 읽지 않는다
 const server = createServer(async (req, res) => {
   const path = req.url.split("?")[0];
   const reply = (status, data) => {
@@ -881,6 +874,7 @@ const server = createServer(async (req, res) => {
     req.headers.origin === origin ||
     /^chrome-extension:\/\/[a-p]{32}$/.test(req.headers.origin || "");
   try {
+    await ready;
     if (path.startsWith("/api/")) {
       if (req.headers["x-temu"] !== "1" || (req.headers.origin && !trusted))
         return reply(403, {});
@@ -908,11 +902,9 @@ const server = createServer(async (req, res) => {
         return reply(200, await syncState());
       if (path === "/api/sync" && req.method === "PUT" && trusted) {
         try {
-          const off = checkOff(await logins(), (await readJson(req))?.off);
-          await writeFile(syncFile + ".tmp", JSON.stringify({ off }) + "\n", {
-            mode: 0o600,
-          });
-          await rename(syncFile + ".tmp", syncFile);
+          const list = await logins();
+          const off = checkOff(list, (await readJson(req))?.off);
+          await writeOff(accountFolder, list, off);
           log("자동 싱크 설정 · 끈 계정 " + off.length + "개");
           return reply(200, await syncState());
         } catch (e) {
@@ -1188,4 +1180,9 @@ server.once("error", async (error) => {
   );
   process.exitCode = 1;
 });
-server.listen(port, host, () => console.log(origin));
+server.listen(port, host, () => {
+  console.log(origin);
+  // 평소 쓰는 포트를 차지했을 때만 옮긴다. 예전 코드의 서버가 떠 있거나
+  // npm run sync가 잠깐 띄운 서버이면 파일을 건드리지 않는다
+  if (port === 4318 || process.env.TEMU_ORGANIZE === "1") ready = tidy();
+});

@@ -219,7 +219,7 @@ try {
   await folders.nth(0).getByText("일괄 수집").click();
   await page.getByRole("button", { name: /일괄 수집 · 판매점 3개/ }).click();
   await page.getByText("실행 안 함").first().waitFor({ timeout: 20000 });
-  assert.equal(await page.getByText("실행 안 함").count(), 3);
+  assert.equal(await page.getByText("실행 안 함").count(), 2); // 상품은 기본 해제
   assert.equal(saved.length, 6);
   // 계정2의 일괄 수집: 재고가 실패해도 앞뒤 항목은 따로 끝나고 체크한 것만 수집한다
   await folders.nth(1).getByText("일괄 수집").click();
@@ -233,8 +233,14 @@ try {
   await page.getByText("확인 필요").waitFor({ timeout: 40000 });
   assert.deepEqual(await page.locator(".batchlog .state").allTextContents(), [
     "완료",
+    "수집 내역 없음",
+    "수집 내역 없음",
     "확인 필요",
   ]);
+  // 항목마다 끝난 날짜와 시각이 나온다
+  const times = await page.locator(".batchlog .at").allTextContents();
+  for (const i of [0, 3]) assert.match(times[i], /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
+  assert.deepEqual(times.slice(1, 3), ["", ""]);
   assert.deepEqual(saved.slice(6), ["E"]);
   await folders.nth(1).getByText("발주 수집").click();
   await only.click();
@@ -242,7 +248,7 @@ try {
   assert.deepEqual(saved.slice(7), ["D", "E"]);
   // 왼쪽 목록은 로그인 ID별로 묶인다
   assert.deepEqual(
-    await page.locator(".side nav > .navhead:not(.sep)").allTextContents(),
+    await page.locator(".side .loginbox .navhead").allTextContents(),
     ["계정1(100)3", "계정2(200)2"],
   );
   assert.deepEqual(

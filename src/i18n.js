@@ -340,7 +340,10 @@ export const I18N = {
         ok: "완료",
         bad: "확인 필요",
         skip: "실행 안 함",
+        none: "수집 내역 없음",
       },
+      recent: "최근 수집 내역",
+      savedAt: (at) => `저장된 최근 자료 · ${at}`,
     },
     orderErrors: {
       "Unexpected row count":
@@ -384,7 +387,7 @@ export const I18N = {
           .join(" · "),
       notes: [
         "판매점마다 판매자 센터에서 판매점을 바꾼 뒤 마케팅 데이터(agentseller.temu.com/main/act/data-full)를 엽니다.",
-        "기간 입력 → 조회 → 한 페이지 500개 → 批量导出数据 순서로 누릅니다. 받은 엑셀은 collections/sales에 기간과 함께 저장합니다.",
+        "기간 입력 → 조회 → 한 페이지 500개 → 批量导出数据 순서로 누릅니다. 받은 엑셀은 collections/로그인 ID/sales에 기간과 함께 저장합니다.",
         "엑셀 안의 SKC·SKU 번호가 그 판매점 것인지 확인한 뒤에만 저장합니다. 다른 판매점 번호가 더 많으면 저장하지 않습니다.",
         "매출 엑셀은 고른 기간의 합계이고 날짜 열이 없습니다. 날짜별로 보려면 '매일 데이터로 수집'을 체크하세요.",
       ],
@@ -566,6 +569,19 @@ export const I18N = {
       "엑셀 읽기 모듈을 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 페이지를 새로 고쳐 주세요.",
     errRead: "파일을 읽지 못했습니다. 다시 선택해 주세요.",
     alias: (no) => "계정" + no,
+    bell: {
+      title: "재고 부족 알림",
+      unread: (n) => `안 읽은 알림 ${n}개`,
+      count: (n) => `SKU ${n}개`,
+      left: (stock, days) =>
+        [
+          stock != null && `재고 ${stock}개`,
+          days != null && `판매 가능 ${days}일`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      none: "재고가 부족한 상품이 없습니다.",
+    },
     acctPick: {
       title: "계정 선택",
       all: "전체 합쳐 보기",
@@ -1012,7 +1028,10 @@ export const I18N = {
         ok: "完成",
         bad: "请确认",
         skip: "未执行",
+        none: "暂无采集记录",
       },
+      recent: "最近采集记录",
+      savedAt: (at) => `已保存的最新数据 · ${at}`,
     },
     orderErrors: {
       "Unexpected row count": "下载的表格与当前页不一致，未保存",
@@ -1046,7 +1065,7 @@ export const I18N = {
         list.map((d) => `${d.name} ${d.rows} 行`).join(" · "),
       notes: [
         "每家店铺先在卖家中心切换店铺，再打开营销数据（agentseller.temu.com/main/act/data-full）。",
-        "依次：输入时间 → 查询 → 每页 500 条 → 批量导出数据。表格保存在 collections/sales。",
+        "依次：输入时间 → 查询 → 每页 500 条 → 批量导出数据。表格保存在 collections/登录账号/sales。",
         "确认表格中的 SKC·SKU 属于该店铺后才保存。",
       ],
     },
@@ -1206,6 +1225,16 @@ export const I18N = {
     errLib: "无法加载 Excel 读取模块，请检查网络连接后刷新页面。",
     errRead: "无法读取文件，请重新选择。",
     alias: (no) => "账号" + no,
+    bell: {
+      title: "库存不足提醒",
+      unread: (n) => `${n} 条未读通知`,
+      count: (n) => `${n} 个 SKU`,
+      left: (stock, days) =>
+        [stock != null && `库存 ${stock}`, days != null && `可售 ${days} 天`]
+          .filter(Boolean)
+          .join(" · "),
+      none: "暂无库存不足的商品。",
+    },
     acctPick: {
       title: "选择账号",
       all: "全部合并",

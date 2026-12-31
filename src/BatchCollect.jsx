@@ -21,18 +21,23 @@ export function BatchCollect({
   msg,
   names,
   alias,
-  log,
+  rows,
   onCollect,
 }) {
   const B = L.batch;
-  const [kinds, setKinds] = useState(KINDS.map(([k]) => k));
+  // 상품은 매일 받을 필요가 없어 처음에는 체크하지 않는다
+  const [kinds, setKinds] = useState(
+    KINDS.map(([k]) => k).filter((k) => k !== "goods"),
+  );
   const [off, setOff] = useState([]); // 체크를 푼 판매점
   const [mode, setMode] = useState("skc");
   const [pages, setPages] = useState(1);
   const [range, setRange] = useState({ start: ago(7), end: ago(1) });
   const chosen = names.filter((n) => !off.includes(n));
+  const [daily, setDaily] = useState(true); // 하루씩 나눠 수집(매출 분석은 이 자료만 쓴다)
   const days = (Date.parse(range.end) - Date.parse(range.start)) / 86400000 + 1;
-  const badRange = kinds.includes("sales") && !(days >= 1 && days <= 31);
+  const badRange =
+    kinds.includes("sales") && !(days >= 1 && (!daily || days <= 31));
   const flip = (list, x) =>
     list.includes(x) ? list.filter((y) => y !== x) : [...list, x];
   const label = Object.fromEntries(KINDS.map(([k, s]) => [k, L.sections[s]]));
@@ -83,6 +88,19 @@ export function BatchCollect({
                   ))}
                 </span>
               )}
+              {kind === "sales" && kinds.includes(kind) && (
+                <label className="dailybox" title={L.salesC.dailyHint}>
+                  <input
+                    type="checkbox"
+                    checked={daily}
+                    onChange={(e) => setDaily(e.target.checked)}
+                  />
+                  {L.salesC.daily}
+                </label>
+              )}
+              {kind === "sales" && kinds.includes(kind) && !daily && (
+                <span className="dim">{L.salesC.totalInfo}</span>
+              )}
             </div>
           ))}
         </fieldset>
@@ -110,7 +128,7 @@ export function BatchCollect({
             onCollect(
               KINDS.map(([k]) => k).filter((k) => kinds.includes(k)),
               chosen,
-              { mode, pages, period: { preset: "", daily: true, ...range } },
+              { mode, pages, period: { preset: "", daily, ...range } },
             )
           }
         >
@@ -125,21 +143,32 @@ export function BatchCollect({
           {!connected ? L.collectNeedsExt : badRange ? B.range : B.hint}
         </p>
       </section>
-      {log.length > 0 && (
-        <div className="tablebox">
-          <table className="histtable batchlog">
-            <tbody>
-              {log.map(({ kind, state, text }) => (
-                <tr key={kind}>
-                  <th>{label[kind]}</th>
-                  <td className={"state " + state}>{B.state[state]}</td>
-                  <td>{text}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <div className="tablebox">
+        <table className="histtable batchlog">
+          <caption>{B.recent}</caption>
+          <tbody>
+            {rows.map(({ kind, state, at, text, savedAt, stores }) => (
+              <tr key={kind}>
+                <th>{label[kind]}</th>
+                <td className={"state " + state}>{B.state[state]}</td>
+                <td className="at mono">{at}</td>
+                <td>
+                  {[
+                    text,
+                    ...stores.map((s) =>
+                      [alias(s.name), s.name, s.at].filter(Boolean).join(" · "),
+                    ),
+                    // 끝나지 않았거나 실패했으면 전에 저장된 자료의 시각을 알려 준다
+                    state !== "ok" && savedAt && B.savedAt(savedAt),
+                  ]
+                    .filter(Boolean)
+                    .join("\n")}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }

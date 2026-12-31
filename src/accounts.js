@@ -1,4 +1,4 @@
-// Temu 로그인 ID와 그 ID로 보이는 판매점. account/<로그인 ID>.json 하나가 로그인 하나다.
+// Temu 로그인 ID와 그 ID로 보이는 판매점. account/<로그인 ID>/account.json 하나가 로그인 하나다.
 // { id, stores: [{ no: 계정 번호, name: 판매점 이름 }] }  비밀번호는 저장하지 않는다.
 export const validId = (id) =>
   typeof id === "string" && /^[\w@+-][\w.@+-]{2,59}$/.test(id);

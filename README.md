@@ -7,7 +7,7 @@
 화면이 열리지 않으면 터미널에서 아래 두 줄을 실행하세요.
 
 ```bash
-cd "/Users/sdm/Desktop/sdm/01 deveolop/temu_v4_261231"
+cd "/Users/sdm/Desktop/sdm/01 deveolop/temu_v5_270101"
 npm start
 ```
 
@@ -18,7 +18,7 @@ npm start
 Node.js 22 이상, npm, Google Chrome이 필요합니다. 지금은 macOS에서 쓰고 있습니다. 새 PC에서는 첫 줄의 경로를 프로젝트가 있는 폴더로 바꾸세요.
 
 ```bash
-cd "/Users/sdm/Desktop/sdm/01 deveolop/temu_v4_261231"
+cd "/Users/sdm/Desktop/sdm/01 deveolop/temu_v5_270101"
 npm ci
 npm run build
 npm start
@@ -112,7 +112,7 @@ npm start
 3. **압축해제된 확장 프로그램을 로드합니다**를 누르고 아래 폴더를 선택합니다.
 
    ```text
-   /Users/sdm/Desktop/sdm/01 deveolop/temu_v4_261231/extension
+   /Users/sdm/Desktop/sdm/01 deveolop/temu_v5_270101/extension
    ```
 
 4. 같은 Chrome 프로필에서 [앱](http://127.0.0.1:4318/)을 새로고침합니다.

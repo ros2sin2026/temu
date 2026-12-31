@@ -404,6 +404,7 @@ export const I18N = {
       search: "표 안의 글자 검색",
       an: {
         list: "수집한 목록",
+        bandPick: "목록에서 볼 점수 구간",
         result: "결과",
         allBands: "전체",
         notYet: "수집 안 함",
@@ -1246,6 +1247,7 @@ export const I18N = {
       search: "搜索表格内容",
       an: {
         list: "采集明细",
+        bandPick: "明细显示的分数区间",
         result: "结果",
         allBands: "全部",
         notYet: "未采集",

@@ -8,11 +8,20 @@ import {
   sortRows,
   toneOf,
   QC_FAIL,
+  product,
 } from "./issueStats";
 import { fileAt } from "./lastCollect";
 
 // 글이 긴 열의 최소 폭
-const WIDE = { 商品信息: 260, 售后问题: 200, 负向评价类型: 130, 合身情况: 110 };
+const WIDE = {
+  商品信息: 260,
+  售后问题: 200,
+  负向评价类型: 130,
+  合身情况: 110,
+  "SKU 信息": 170,
+  备货单号: 130,
+  最新抽检时间: 140,
+};
 
 // 반품·이상·검사결과·품질: 화면에서 읽은 표를 종류와 탭별로 보여 준다
 export function Issues({ L, issues, stores, multi, alias, onCollect }) {
@@ -21,6 +30,7 @@ export function Issues({ L, issues, stores, multi, alias, onCollect }) {
   const [want, setWant] = useState("");
   const [sort, setSort] = useState(null); // [열 이름, 방향]
   const [pick, setPick] = useState(null); // 도표에서 누른 막대
+  const [bands, setBands] = useState([]); // 품질 목록에서 고른 점수 구간(비면 전체)
   const [q, setQ] = useState("");
   const have = stores.filter((n) => issues[n]?.[kind]);
   // 판매점마다 받은 탭이 다를 수 있어(검사결과) 이름으로 모은다
@@ -35,6 +45,7 @@ export function Issues({ L, issues, stores, multi, alias, onCollect }) {
   const setTab = (t) => {
     setWant(t);
     setPick(null);
+    setBands([]);
   };
   const every = have.flatMap((n) =>
     issues[n][kind].sets.map((s) => ({
@@ -47,12 +58,27 @@ export function Issues({ L, issues, stores, multi, alias, onCollect }) {
     every.filter((s) => (kind === "quality" && !t) || s.tab === t);
   const sets = have.length ? setsOf(tab) : [];
   const head = sets.find((s) => s.head.length)?.head || [];
-  const cols = shownCols(head);
+  // 상품 정보 한 칸에 든 상품명·SPU·SKC·카테고리는 열을 나눠 보여 준다
+  const cols = shownCols(head).flatMap((i) => {
+    const name = head[i].split("/").at(-1);
+    const label = T.cols[name] || head[i];
+    if (name !== "商品信息") return [{ i, name, label }];
+    const part = (key, label) => ({ i, name: key, label, part: key });
+    return [
+      { ...part("name", label), wide: WIDE[name] },
+      { ...part("spu", "SPU ID"), wide: 110 },
+      ...(kind === "qc" ? [{ ...part("skc", "SKC ID"), wide: 120 }] : []),
+      { ...part("category", T.an.category), wide: 110 },
+    ];
+  });
   const all = sets.flatMap((s) =>
     issueRows([s]).map((r) => ({
       ...r,
       // 판매점마다 열 순서가 달라도 머리글로 맞춘다
-      shown: cols.map((i) => r.cells[s.head.indexOf(head[i])] || ""),
+      shown: cols.map(({ i, part }) => {
+        const text = r.cells[s.head.indexOf(head[i])] || "";
+        return part ? product(text)[part] : text;
+      }),
     })),
   );
   // 품질은 점수가 낮은 상품부터, 나머지는 읽은 순서
@@ -64,7 +90,9 @@ export function Issues({ L, issues, stores, multi, alias, onCollect }) {
         all,
         sortKey,
         dir,
-        sortKey === "store" ? (r) => alias(r.store) || r.store : undefined,
+        sortKey === "store"
+          ? (r) => alias(r.store) || r.store
+          : (r) => r.shown[cols.findIndex((c) => c.name === sortKey)] || "",
       );
   // 열 제목을 누를 때마다: 첫 방향 → 반대 방향 → 처음 순서
   const th = (name, label) => {
@@ -86,10 +114,20 @@ export function Issues({ L, issues, stores, multi, alias, onCollect }) {
       </th>
     );
   };
+  // 위에서 한 구간만 보고 있으면 그 구간이 골라진 것으로 보인다
+  const shownBands = kind !== "quality" ? [] : tab ? [tab] : bands;
+  const setShown = (next) => {
+    setWant("");
+    setBands(next);
+  };
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const list = sortedRows.filter((r) => {
     const text = r.shown.join(" ").toLowerCase();
-    return matches(kind, r, pick) && words.every((w) => text.includes(w));
+    return (
+      (!shownBands.length || shownBands.includes(r.tab)) &&
+      matches(kind, r, pick) &&
+      words.every((w) => text.includes(w))
+    );
   });
   const choose = (p) => {
     // 검사결과의 도표는 불합격만 세므로 표도 불합격으로 맞춘다
@@ -178,6 +216,45 @@ export function Issues({ L, issues, stores, multi, alias, onCollect }) {
             onPick={choose}
           />
           <h2 className="issuelist">{T.an.list}</h2>
+          {kind === "quality" && (
+            <div
+              className="pairswitch bandpick"
+              role="group"
+              aria-label={T.an.bandPick}
+            >
+              <button
+                className="dailybox"
+                aria-pressed={!shownBands.length}
+                onClick={() => setShown([])}
+              >
+                {T.an.allBands}{" "}
+                {setsOf("").reduce((n, s) => n + s.rows.length, 0)}
+              </button>
+              {tabs.map((t) => (
+                <label className="dailybox" key={t}>
+                  <input
+                    type="checkbox"
+                    checked={shownBands.includes(t)}
+                    onChange={() =>
+                      setShown(
+                        shownBands.includes(t)
+                          ? shownBands.filter((x) => x !== t)
+                          : [...shownBands, t],
+                      )
+                    }
+                  />{" "}
+                  <i
+                    className="tone"
+                    style={{ background: `var(--st-${toneOf(t)})` }}
+                  />
+                  {T.tabs[t] || t}{" "}
+                  {every
+                    .filter((s) => s.tab === t)
+                    .reduce((n, s) => n + s.rows.length, 0)}
+                </label>
+              ))}
+            </div>
+          )}
           <div className="tools">
             <input
               type="search"
@@ -202,10 +279,7 @@ export function Issues({ L, issues, stores, multi, alias, onCollect }) {
                 <tr>
                   {kind === "qc" && <th>{T.an.result}</th>}
                   {multi && th("store", L.thA)}
-                  {cols.map((i) => {
-                    const name = head[i].split("/").at(-1);
-                    return th(name, T.cols[name] || head[i]);
-                  })}
+                  {cols.map((c) => th(c.name, c.label))}
                 </tr>
               </thead>
               <tbody>
@@ -223,10 +297,10 @@ export function Issues({ L, issues, stores, multi, alias, onCollect }) {
                       <td
                         key={k}
                         style={{
-                          minWidth: WIDE[head[cols[k]].split("/").at(-1)],
+                          minWidth: cols[k].wide || WIDE[cols[k].name],
                         }}
                       >
-                        {kind === "quality" && head[cols[k]] === "品质分" ? (
+                        {kind === "quality" && cols[k].name === "品质分" ? (
                           <span className={"pill st-" + toneOf(r.tab)}>
                             {c || "–"}
                           </span>

@@ -91,7 +91,7 @@ function Timeline({ title, cap, time, color, pick, onPick, T }) {
         <h2>{title}</h2>
         <p className="cap">{cap}</p>
       </div>
-      <div className={on ? "dim-rest" : ""}>
+      <div className={"timebox" + (on ? " dim-rest" : "")}>
         <div className="dplot issueplot">
           {Array.from({ length: Math.round(top / step) + 1 }, (_, i) => (
             <div

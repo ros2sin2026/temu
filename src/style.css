@@ -2810,8 +2810,19 @@ button.pair .name,
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
   gap: 16px;
-  align-items: start;
   margin-bottom: 16px;
+}
+/* 나란히 놓인 도표는 높이를 맞추고, 세로 막대는 남는 높이를 채운다 */
+.issuecharts .panel,
+.issuecharts .timebox {
+  display: flex;
+  flex-direction: column;
+}
+.issuecharts .timebox {
+  flex: 1;
+}
+.issuecharts .timebox .dplot {
+  flex: 1 0 180px;
 }
 .issuecharts .srow {
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 48px;
@@ -2907,6 +2918,20 @@ button.pair .name,
   color: var(--muted);
   text-align: right;
 }
-.issuetable th {
+.issuetable th,
+.issuetable .pill {
   white-space: nowrap;
+}
+.bandpick {
+  margin-bottom: 12px;
+}
+.bandpick button {
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  background: none;
+}
+.bandpick button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--hover);
 }

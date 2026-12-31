@@ -4,6 +4,7 @@ import {
   exceptionStats,
   issueRows,
   matches,
+  product,
   qcStats,
   qualityStats,
   returnStats,
@@ -134,4 +135,11 @@ test("목록 정렬: 숫자는 크기로, 빈 값은 늘 맨 뒤로", () => {
   assert.deepEqual(by("售后问题", -1), ["9.5", "100", "58.4"]);
   assert.deepEqual(by("备货单号", 1), ["100", "9.5", "58.4"]);
   assert.deepEqual(by("反馈时间", -1), ["58.4", "9.5", "100"]);
+});
+test("상품 정보 한 칸을 상품명·SPU·SKC·카테고리로 나눈다", () => {
+  const qc = "이름\n类目：床垫\nSPU ID：11\nSKC ID：22";
+  const quality = "이름\n类目：\n床垫\nSPU：\n11";
+  const same = { id: "11", name: "이름", spu: "11", category: "床垫" };
+  assert.deepEqual(product(qc), { ...same, skc: "22" });
+  assert.deepEqual(product(quality), { ...same, skc: "" });
 });

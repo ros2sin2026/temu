@@ -30,7 +30,14 @@ export function product(text) {
   const pick = (re) => re.exec(text)?.[1].trim() || "";
   const name = text.split("\n")[0].trim();
   const spu = pick(/SPU(?: ID)?：\s*(\d+)/);
-  return { id: spu || name, name, spu, category: pick(/类目：\s*([^\n]+)/) };
+  const skc = pick(/SKC(?: ID)?：\s*(\d+)/);
+  return {
+    id: spu || name,
+    name,
+    spu,
+    skc,
+    category: pick(/类目：\s*([^\n]+)/),
+  };
 }
 // "문제 이름\n(횟수)"가 이어진 칸
 export const tally = (text) =>

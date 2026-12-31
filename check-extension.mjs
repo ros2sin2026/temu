@@ -89,6 +89,13 @@ try {
       },
     });
   });
+  // 수집이 끝나면 자동 싱크를 부른다. 시험 자료가 실제 웹에 올라가지 않게 막는다
+  const synced = [];
+  await page.route("**/api/sync", (r) => {
+    if (r.request().method() === "POST")
+      synced.push(r.request().postDataJSON().login);
+    return r.fulfill({ json: { ready: true, off: [], ok: true } });
+  });
   // 로그인 ID 등록과 확인: 실제 규칙을 쓰되 account 폴더에는 쓰지 않는다
   const logins = [];
   const rule = (route, job) => {
@@ -155,6 +162,8 @@ try {
   await page.getByText(/3개 판매점 수집 완료/).waitFor({ timeout: 40000 });
   assert.deepEqual(saved, ["B", "C", "A"]);
   assert.deepEqual(details, ["B", "C", "A"]);
+  await page.getByText(/웹에 올림/).waitFor();
+  assert.deepEqual(synced, ["100"]);
   await page.locator(".side .tab").first().click();
   assert.equal(await page.locator("tbody tr").count(), 300);
   await page.locator(".side .collects .nav", { hasText: "발주 수집" }).click();
@@ -242,7 +251,7 @@ try {
       .nth(1)
       .locator(".alias")
       .allTextContents(),
-    ["계정4", "계정5"],
+    ["2-1", "2-2"],
   );
   // 읽는 도중 로그인: 목록이 잠깐 열렸다가 로그인 화면으로 넘어가도, 로그인할 때까지 기다려 읽는다
   await seller.evaluate(() => {

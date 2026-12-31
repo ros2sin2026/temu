@@ -22,6 +22,7 @@ import { Logins, loginError } from "./Logins.jsx";
 import { AccountPick } from "./AccountPick.jsx";
 import { CollectStats } from "./CollectStats.jsx";
 import { PageCount } from "./PageCount.jsx";
+import { AutoSync } from "./AutoSync.jsx";
 import { BatchCollect } from "./BatchCollect.jsx";
 import { CLOUD, LOCAL_APP, local, localState } from "./local";
 import { buildIndex, matchDetail } from "./match";
@@ -38,10 +39,16 @@ const setStoreNo = (stores) => {
   }
 };
 const storeName = (id) => (id.startsWith("store:") ? id.slice(6) : null);
-// 사용자가 부르는 계정 번호(예: 계정1)
+// 판매점 배지: 로그인 순서-그 안의 판매점 순서(예: 계정2의 첫 판매점은 2-1)
 export function aliasOf(L, name) {
-  const no = storeNo.get(name);
-  return no ? L.alias(no) : "";
+  const no = storeNo.get(name),
+    login = storeLogin.get(name);
+  if (!no) return "";
+  if (!login) return L.alias(no);
+  const before = [...storeNo].filter(
+    ([other, n]) => n < no && storeLogin.get(other) === login,
+  );
+  return login + "-" + (before.length + 1);
 }
 function accountRank(account) {
   return storeNo.get(storeName(account.id)) ?? 1e6;
@@ -1110,19 +1117,65 @@ function App() {
     const data = res.ok ? await res.json() : null;
     if (data?.accounts) mergeStores(data.accounts);
   }
-  // 웹에서 수집했으면 로컬 앱에 저장된 결과를 웹에도 올린다
-  async function publish() {
-    if (!CLOUD || !connected) return;
+  // 자동 싱크 설정(로컬 앱에 저장): { ready, off: [끈 로그인 ID] }
+  const [autoSync, setAutoSync] = useState(null);
+  const [syncSaving, setSyncSaving] = useState(false);
+  const [syncStatus, setSyncStatus] = useState(null); // { key, at }
+  async function loadAutoSync() {
+    const res = await local("/api/sync", { headers: { "X-Temu": "1" } });
+    if (res.ok) setAutoSync(await res.json());
+  }
+  async function saveAutoSync(off) {
+    setSyncSaving(true);
+    setError("");
+    try {
+      const res = await local("/api/sync", {
+        method: "PUT",
+        headers: { "X-Temu": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({ off }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw Error(data.error);
+      setAutoSync(data);
+      setSyncStatus(null);
+    } catch (e) {
+      setError(L.autoSync.saveFailed(e.message));
+    } finally {
+      setSyncSaving(false);
+    }
+  }
+  // 수집이 끝나면 이 Mac에 저장된 결과를 웹에도 올린다. 올릴지는 서버가 자동 싱크 설정을 보고 정한다
+  async function publish(no = login) {
+    if (CLOUD && !connected) return;
+    setSyncStatus({ key: "running" });
     try {
       const res = await local("/api/sync", {
         method: "POST",
-        headers: { "X-Temu": "1" },
+        headers: { "X-Temu": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({ login: logins[no - 1]?.id }),
       });
-      if (!res.ok) throw Error((await res.json()).error);
+      const data = await res.json();
+      if (!res.ok) throw Error(data.error);
+      if (data.skipped === "setup" && CLOUD) throw Error("CLOUD_URL");
+      setSyncStatus({
+        key: data.skipped ? "skipped" : "done",
+        at: new Date().toTimeString().slice(0, 5),
+      });
     } catch (e) {
+      setSyncStatus({ key: "failed" });
       setError((prev) =>
         [prev, L.bridge.syncFailed(e.message)].filter(Boolean).join("\n"),
       );
+    }
+  }
+  // 지금 싱크: 수집하지 않고 체크한 계정을 모두 올린다(0: 방금 수집한 계정 없음)
+  async function syncNow() {
+    setBusy("sync");
+    setError("");
+    try {
+      await publish(0);
+    } finally {
+      setBusy("");
     }
   }
   async function load(action, mode = "download") {
@@ -1169,17 +1222,21 @@ function App() {
         );
       if (data?.accounts) return mergeStores(data.accounts);
       // 수동 내보내기라도 기존 수집본과 대조해 판매점을 알아냈으면 그 계정에 더한다
-      if (data?.unchanged) return setMsg(L.collected([data]));
+      if (data?.unchanged) {
+        setMsg(L.collected([data]));
+        return await publish(storeLogin.get(data.name));
+      }
       if (data?.name) {
         mergeStores([data]);
         await refresh().catch(() => {});
-        return setMsg(
+        setMsg(
           (ko ? "수집 완료 · 판매점 확인: " : "采集完成 · 店铺核对：") +
             data.name +
             (ko
               ? " (기존 발송서 " + data.matched + "건 일치)"
               : "（" + data.matched + " 单一致）"),
         );
+        return await publish(storeLogin.get(data.name));
       }
       if (data) {
         add(data, "auto");
@@ -1256,7 +1313,9 @@ function App() {
     setLogins(list);
   };
   useEffect(() => {
-    if (admin && (!CLOUD || connected)) loadLogins().catch(() => {});
+    if (!admin || (CLOUD && !connected)) return;
+    loadLogins().catch(() => {});
+    loadAutoSync().catch(() => {});
   }, [admin, connected]);
   // 수집 관리의 폴더(로그인 ID). 등록된 ID가 없거나 조회만 하는 사용자는 나누지 않는다(0)
   const [pickedLogin, setLogin] = useState(0);
@@ -1455,6 +1514,7 @@ function App() {
     setBusy("upload");
     setError("");
     setMsg("");
+    let saved = false;
     try {
       const res = await local("/api/products", {
         method: "POST",
@@ -1466,12 +1526,13 @@ function App() {
       });
       if (!res.ok) throw Error();
       const data = await res.json();
+      saved = true;
       setProducts((prev) => ({ ...prev, [name]: data }));
       setMsg(L.prod.saved(data.file));
     } catch {
       setError(L.prod.failed + " (" + file.name + ")");
     } finally {
-      await publish();
+      if (saved) await publish(storeLogin.get(name));
       setBusy("");
     }
   }
@@ -1805,6 +1866,27 @@ function App() {
                 </a>
               )}
             </section>
+          )}
+        {admin &&
+          [...COLLECT, "collectStats"].includes(view) &&
+          (!CLOUD || connected) &&
+          autoSync &&
+          logins.length > 0 && (
+            <AutoSync
+              L={L}
+              state={autoSync}
+              logins={logins.map(({ id }, i) => ({
+                id,
+                title: loginTitle(L, logins, i + 1),
+              }))}
+              disabled={!!busy || syncSaving}
+              status={
+                syncStatus && L.autoSync.status[syncStatus.key](syncStatus.at)
+              }
+              onChange={saveAutoSync}
+              running={syncStatus?.key === "running"}
+              onSync={syncNow}
+            />
           )}
         {view === "admin" ? (
           <Admin

@@ -1297,7 +1297,7 @@ th button[data-dir="-1"]::after {
   }
 }
 
-/* 계정 번호(계정1 등) */
+/* 판매점 번호(1-1 등) */
 .tab .nm {
   display: flex;
   align-items: center;
@@ -2390,6 +2390,26 @@ button.pair .name,
   margin-bottom: 8px;
   font-size: 13px;
   font-weight: 600;
+}
+.autosync {
+  display: block;
+}
+.autosync fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.autosync legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.autosync p {
+  margin: 10px 0 0;
 }
 .batchkinds {
   flex-direction: column;

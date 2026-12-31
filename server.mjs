@@ -27,6 +27,7 @@ import { sameData } from "./src/salesDays.js";
 import { parseStock } from "./src/stockSheet.js";
 import { verifyStore } from "./src/verify.js";
 import { matchLogin, registerLogin } from "./src/accounts.js";
+import { checkOff, conflictsOf, syncPlan } from "./src/autoSync.js";
 import { parseDetail } from "./src/details.js";
 import { I18N } from "./src/i18n.js";
 import { fileURLToPath } from "node:url";
@@ -173,6 +174,39 @@ async function saveLogin(body) {
   await rename(file + ".tmp", file);
   log("로그인 ID 등록 ·", login.id, "· 판매점 " + login.stores.length + "개");
   return login;
+}
+// 자동 싱크를 끈 로그인 ID. 파일이 없으면 모두 켜진 상태다
+const syncFile = join(accountFolder, ".sync.json");
+async function syncState() {
+  let off = [];
+  try {
+    off = JSON.parse(await readFile(syncFile, "utf8")).off;
+  } catch (e) {
+    if (e.code !== "ENOENT") throw Error("syncFile · " + e.message);
+  }
+  return { ready: !!process.env.CLOUD_URL, off };
+}
+// 여러 창에서 동시에 끝나도 한 번에 하나씩 올려, 먼저 읽은 자료가 나중 자료를 덮지 않게 한다
+let syncing = Promise.resolve();
+function syncWeb(login) {
+  const job = syncing.then(async () => {
+    const { ready, off } = await syncState();
+    if (!ready) return { skipped: "setup" };
+    const keep = syncPlan(await logins(), off, login);
+    if (!keep) return { skipped: "off" };
+    log("웹에 올리는 중");
+    const data = {
+      latest: await latest(),
+      products: await products(),
+      sales: await sales(),
+      stock: await stock(),
+    };
+    for (const k in data) data[k] = JSON.stringify(data[k]);
+    await upload(data, process.env, (line) => log("  " + line), keep);
+    return { ok: true };
+  });
+  syncing = job.catch(() => {});
+  return job;
 }
 // 화면에서 읽은 발송서별 상품 정보(판매점마다 시간순으로 합침)
 async function storeDetails() {
@@ -345,15 +379,7 @@ async function latest() {
       };
     }),
   );
-  // 같은 발송서 번호가 두 판매점에 있으면 계정이 뒤바뀐 수집본이 있다는 뜻이다
-  const owner = new Map();
-  for (const a of accounts)
-    for (const r of a.raw)
-      owner.set(r[0], [...(owner.get(r[0]) || []), a.name]);
-  const conflicts = [...owner]
-    .filter(([, s]) => s.length > 1)
-    .map(([n, stores]) => ({ n, stores }));
-  return { accounts, conflicts };
+  return { accounts, conflicts: conflictsOf(accounts) };
 }
 async function latestSingle() {
   const files = await readdir(folder);
@@ -875,19 +901,31 @@ const server = createServer(async (req, res) => {
       // 조회(GET) 말고는 모두 수집·저장이므로 관리자만 할 수 있다
       if (req.method !== "GET" && !isAdmin(req))
         return reply(401, { error: "login" });
-      // 웹에서 수집한 뒤 결과를 웹에 올린다
+      // 자동 싱크 설정(로그인 ID가 들어 있어 관리자만)
+      if (path === "/api/sync" && !isAdmin(req))
+        return reply(401, { error: "login" });
+      if (path === "/api/sync" && req.method === "GET")
+        return reply(200, await syncState());
+      if (path === "/api/sync" && req.method === "PUT" && trusted) {
+        try {
+          const off = checkOff(await logins(), (await readJson(req))?.off);
+          await writeFile(syncFile + ".tmp", JSON.stringify({ off }) + "\n", {
+            mode: 0o600,
+          });
+          await rename(syncFile + ".tmp", syncFile);
+          log("자동 싱크 설정 · 끈 계정 " + off.length + "개");
+          return reply(200, await syncState());
+        } catch (e) {
+          return reply(422, { error: e.message });
+        }
+      }
+      // 수집한 뒤 결과를 웹에 올린다. 본문의 login은 방금 수집한 로그인 ID
       if (path === "/api/sync" && req.method === "POST" && trusted) {
         try {
-          log("웹에 올리는 중");
-          const data = {
-            latest: await latest(),
-            products: await products(),
-            sales: await sales(),
-            stock: await stock(),
-          };
-          for (const k in data) data[k] = JSON.stringify(data[k]);
-          await upload(data, process.env, (line) => log("  " + line));
-          return reply(200, { ok: true });
+          const body = req.headers["content-type"]?.includes("json")
+            ? await readJson(req)
+            : {};
+          return reply(200, await syncWeb(body?.login));
         } catch (e) {
           log("  웹에 올리지 못함 ·", e.message);
           return reply(422, { error: e.message });

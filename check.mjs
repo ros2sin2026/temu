@@ -106,15 +106,15 @@ try {
   // 재고 관리: 자료가 있으면 표, 없으면 재고 수집 안내
   await nav("재고 관리").click();
   await p.locator(".stocktable, .prodempty").first().waitFor();
-  // 판매점 번호: ZhouCun 계정1, Zibo 계정2, Fuyuan 계정3
+  // 판매점 번호: ZhouCun 1-1, Zibo 1-2, Fuyuan 1-3
   assert.equal(
     await p.locator(".pagehead h2").innerText(),
-    "계정3 · " + shops[2],
+    "1-3 · " + shops[2],
   );
   assert.deepEqual(await tabs.locator(".alias").allTextContents(), [
-    "계정1",
-    "계정2",
-    "계정3",
+    "1-1",
+    "1-2",
+    "1-3",
   ]);
   // 수집 관리 아래 발주 수집 · 상품 수집 · 매출 수집
   assert.deepEqual(await p.locator(".side .collects .nav").allTextContents(), [

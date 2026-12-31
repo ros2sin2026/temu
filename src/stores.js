@@ -66,6 +66,29 @@ export async function reportRead(result) {
     body: JSON.stringify({ ...result, ...info }),
   }).catch(() => {});
 }
+// 새로 수집할 네 화면의 구조를 읽어 이 Mac의 account/.survey.json에 남긴다. 읽지 못한 화면 수를 돌려준다
+export async function surveyPages(progress) {
+  const { tabId, names, current } = await openFresh();
+  const pages = {};
+  for (const page of ["returns", "exceptions", "qc", "quality"]) {
+    progress(Object.keys(pages).length + 1 + "/4");
+    note("화면 구조 읽기 · " + page);
+    pages[page] = await send({ action: "survey", tabId, page }, 300000).catch(
+      (e) => ({ error: e.message }),
+    );
+    if (pages[page].error === "action") throw Error("path"); // 이전 확장 프로그램
+  }
+  const res = await local("/api/survey", {
+    method: "POST",
+    headers: { "X-Temu": "1", "Content-Type": "application/json" },
+    body: JSON.stringify({ names, current, pages }),
+  });
+  await send({ action: "open" }).catch(() => {});
+  if (!res.ok) throw Error(res.status === 404 ? "serverOld" : "save");
+  return Object.values(pages).filter(
+    (p) => p.error || /\/(login|auth)/.test(p.url),
+  ).length;
+}
 // known(name): 이미 包裹详情을 읽어 둔 FH 번호 목록(다시 열지 않음)
 // pages: 판매점마다 받을 페이지 수(1페이지 = 최신 100건)
 // mode: "download" 엑셀만 · "skc" 엑셀 + 목록 화면 상품·SKC · "sku" 여기에 包裹详情 SKU까지
@@ -496,6 +519,53 @@ export async function collectSales(
   }
 }
 
+// 반품·이상·검사결과·품질: 판매점마다 화면의 표를 (탭이 있으면 모두) 읽어 저장한다.
+// kind: returns | exceptions | qc | quality
+// period: { start, end }(반품·이상만 쓴다), tabs: 받을 탭(검사결과·품질만 쓴다)
+export async function collectIssue(
+  kind,
+  progress,
+  only,
+  { period, tabs },
+  login = "",
+) {
+  const probe = await local("/api/issues", { headers: { "X-Temu": "1" } });
+  if (probe.status === 404) throw Error("serverOld");
+  note(kind + " 수집 시작 · 판매자 센터 탭 여는 중");
+  const { tabId, targets, others } = await openLogin(only, login);
+  const results = [];
+  for (const name of targets) {
+    const n = results.length + 1 + "/" + targets.length;
+    progress(n, name);
+    note(n + " · " + name + " · 판매점 전환 → " + kind + " 화면 읽기");
+    try {
+      const page = await send(
+        { action: "issue", page: kind, tabId, target: name, tabs, ...period },
+        15 * 60000,
+      );
+      if (page.steps.length) note("  " + page.steps.join(" → "));
+      const res = await local("/api/issues", {
+        method: "POST",
+        headers: { "X-Temu": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({ name, kind, period, ...page }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw Error(data.error || "save");
+      results.push(data);
+      if (data.short.length)
+        results.push({ name, error: "issueShort · " + data.short.join(", ") });
+    } catch (e) {
+      if (e.message === "action") throw Error("path"); // 이전 확장 프로그램
+      note("  " + name + " 실패 · " + e.message);
+      if (e.message.startsWith("issue"))
+        await reportRead({ step: kind, failed: e.message });
+      results.push({ name, error: e.message });
+    }
+  }
+  await send({ action: "open" }).catch(() => {});
+  results.push(...others);
+  return results;
+}
 // 재고: 내보내기가 없어 판매점마다 sku-sale-out 화면의 표를 읽어 저장한다.
 export async function collectStock(progress, only = [], login = "") {
   // 예전 서버면 화면을 몇 분 읽고 나서 실패하므로 먼저 확인한다

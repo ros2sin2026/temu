@@ -219,11 +219,18 @@ try {
   await folders.nth(0).getByText("일괄 수집").click();
   await page.getByRole("button", { name: /일괄 수집 · 판매점 3개/ }).click();
   await page.getByText("실행 안 함").first().waitFor({ timeout: 20000 });
-  assert.equal(await page.getByText("실행 안 함").count(), 2); // 상품은 기본 해제
+  assert.equal(await page.getByText("실행 안 함").count(), 6); // 상품은 기본 해제
   assert.equal(saved.length, 6);
   // 계정2의 일괄 수집: 재고가 실패해도 앞뒤 항목은 따로 끝나고 체크한 것만 수집한다
   await folders.nth(1).getByText("일괄 수집").click();
-  for (const name of ["상품 수집", "매출 수집"])
+  for (const name of [
+    "상품 수집",
+    "매출 수집",
+    "반품 수집",
+    "이상 수집",
+    "검사결과 수집",
+    "품질 수집",
+  ])
     await page.getByRole("checkbox", { name }).uncheck();
   await page.getByRole("checkbox", { name: /D$/ }).uncheck();
   await page.route("**/api/stock", (r) => r.fulfill({ status: 404, json: {} }));
@@ -236,11 +243,13 @@ try {
     "수집 내역 없음",
     "수집 내역 없음",
     "확인 필요",
+    ...Array(4).fill("수집 내역 없음"),
   ]);
   // 항목마다 끝난 날짜와 시각이 나온다
   const times = await page.locator(".batchlog .at").allTextContents();
   for (const i of [0, 3]) assert.match(times[i], /^\d{4}-\d\d-\d\d \d\d:\d\d$/);
   assert.deepEqual(times.slice(1, 3), ["", ""]);
+  assert.deepEqual(times.slice(4), ["", "", "", ""]);
   assert.deepEqual(saved.slice(6), ["E"]);
   await folders.nth(1).getByText("발주 수집").click();
   await only.click();

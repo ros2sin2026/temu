@@ -95,6 +95,7 @@ try {
     "재고 관리",
     "상품 관리",
     "매출 분석",
+    "반품·품질 관리",
   ]);
   // 상품 관리: 상품 파일이 있으면 표, 없으면 올리기 안내
   await nav("상품 관리").click();
@@ -213,7 +214,7 @@ try {
   await p.getByRole("checkbox", { name: "매출 수집" }).uncheck();
   assert.ok(
     await p
-      .getByRole("button", { name: "선택한 2개 항목 일괄 수집 · 판매점 3개" })
+      .getByRole("button", { name: "선택한 6개 항목 일괄 수집 · 판매점 3개" })
       .isDisabled(),
   );
   await nav("수집 관리").click();

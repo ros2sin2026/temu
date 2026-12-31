@@ -16,6 +16,7 @@ const saved = savedTimes(["A", "B"], {
     B: { file: "B__2026-12-31-132242862.json" },
     C: { file: "C__2027-01-01-000000000.json" }, // 다른 계정
   },
+  issues: { A: { qc: { file: "A__2027-01-01-093000000.json" } } },
 });
 const brief = (rows) => rows.map((r) => [r.kind, r.state, r.at]);
 
@@ -25,6 +26,10 @@ test("기억한 결과가 없으면 저장된 자료의 최근 시각을 보여 
     ["goods", "none", ""],
     ["sales", "ok", "2026-12-29 11:29"],
     ["stock", "ok", "2026-12-31 13:22"],
+    ["returns", "none", ""],
+    ["exceptions", "none", ""],
+    ["qc", "ok", "2027-01-01 09:30"],
+    ["quality", "none", ""],
   ]);
 });
 test("가장 나중 결과를 고르고, 진행 중인 항목은 진행 상태를 보여 준다", () => {
@@ -37,7 +42,7 @@ test("가장 나중 결과를 고르고, 진행 중인 항목은 진행 상태�
     { orders: old, sales: old, stock: old },
     saved,
   );
-  assert.deepEqual(brief(rows), [
+  assert.deepEqual(brief(rows.slice(0, 4)), [
     ["orders", "run", ""],
     ["goods", "none", ""],
     ["sales", "bad", "2026-12-31 10:00"],

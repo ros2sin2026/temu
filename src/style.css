@@ -2312,18 +2312,21 @@ button.pair .name,
 /* 재고 상황: 긴급 빨강 · 기타 파랑 · 양호 초록 */
 :root {
   --st-urgent: #d03b3b;
+  --st-warn: #c77d00;
   --st-other: #1d5fc4;
   --st-good: #14966c;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --st-urgent: #e66767;
+    --st-warn: #bb981c;
     --st-other: #3987e5;
     --st-good: #199e70;
   }
 }
 :root[data-theme="dark"] {
   --st-urgent: #e66767;
+  --st-warn: #bb981c;
   --st-other: #3987e5;
   --st-good: #199e70;
 }
@@ -2340,6 +2343,10 @@ button.pair .name,
 .st-urgent {
   --c: var(--error);
   --cb: color-mix(in srgb, var(--st-urgent) 16%, var(--surface));
+}
+.st-warn {
+  --c: var(--pack);
+  --cb: var(--pack-bg);
 }
 .st-other {
   --c: var(--transit);
@@ -2790,4 +2797,116 @@ button.pair .name,
   .side h1 {
     font-size: 0;
   }
+}
+/* 반품·품질 표: 원문 칸의 줄바꿈을 살린다 */
+.issuetable td {
+  max-width: 320px;
+  vertical-align: top;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+/* 반품·품질 관리 도표와 상황 분석표 */
+.issuecharts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 16px;
+  align-items: start;
+  margin-bottom: 16px;
+}
+.issuecharts .srow {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 48px;
+}
+.issuecharts .dplot {
+  margin-left: 36px;
+}
+.issuecharts .dlabels {
+  margin-left: 36px;
+}
+.issuecards .card {
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.issuecards .edge {
+  border-left: 5px solid var(--edge);
+}
+.issuecards button.card {
+  cursor: pointer;
+}
+.issuecards button.card:hover {
+  background: var(--hover);
+}
+.issuecards .card[aria-pressed="true"] {
+  outline: 2px solid var(--edge);
+}
+.issuecards .note {
+  font-size: 12.5px;
+}
+.issuefacts {
+  margin-bottom: 16px;
+}
+.issuefacts th.num {
+  text-align: right;
+}
+.issuefacts .more {
+  align-self: start;
+  font: inherit;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+}
+.factname {
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.issuelist {
+  margin: 20px 0 8px;
+  font-size: 16px;
+}
+.bandpies {
+  display: grid;
+  gap: 14px;
+}
+.bandpies .pies {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+}
+.bandpie {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) minmax(0, 220px);
+  gap: 18px;
+  align-items: center;
+}
+.bandpie path {
+  cursor: pointer;
+}
+.bandpie ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.bandpie li {
+  display: grid;
+  grid-template-columns: 10px 1fr auto 48px;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 0;
+  font-variant-numeric: tabular-nums;
+}
+.bandpie li i {
+  height: 10px;
+  border-radius: 2px;
+}
+.bandpie li small {
+  color: var(--muted);
+  text-align: right;
+}
+.issuetable th {
+  white-space: nowrap;
 }

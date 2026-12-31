@@ -71,7 +71,8 @@ async function readGoods(target) {
 // 마케팅 데이터 화면: 기간을 넣고 조회한 뒤 한 페이지 500개로 맞춘다.
 // 统计日期는 "시작 ~ 종료"가 한 칸에 든 달력이다. 近7天 등은 오늘을 포함해 앱의 기간과 다르므로 쓰지 않고
 // 늘 시작일과 종료일을 달력에서 직접 누른다. start/end: YYYY-MM-DD
-async function prepareSales(target, start, end) {
+// periodOnly: 다른 화면(반품·이상)에서 기간을 넣고 조회하는 데까지만 쓴다
+async function prepareSales(target, start, end, periodOnly = false) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (e) =>
     e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
@@ -261,7 +262,12 @@ async function prepareSales(target, start, end) {
     return still >= 4;
   }
   const out = { steps: [] };
-  for (let i = 0; i < 80 && !byText(/^批量导出数据$/); i++) await sleep(250);
+  for (
+    let i = 0;
+    i < 80 && !(periodOnly ? dateInput() : byText(/^批量导出数据$/));
+    i++
+  )
+    await sleep(250);
   out.ready = !!byText(/^批量导出数据$/);
   // 처음 열 때 불러오는 기본 기간 자료가 조회 결과보다 늦게 오지 않게 먼저 기다린다
   await settle(null, 8000);
@@ -298,6 +304,14 @@ async function prepareSales(target, start, end) {
       (await settle(old, 12000)) ? "query" : "query(표가 바뀌지 않음)",
     );
   }
+  if (periodOnly) {
+    out.value = dateInput()?.value || "";
+    out.verified = applied() && !!query;
+    // 달력이 안 먹었을 때 원인을 볼 수 있게 남긴다
+    if (!out.verified)
+      out.calendar = (panel()?.box.outerHTML || "").slice(0, 8000);
+    return out;
+  }
   // 3) 한 페이지 500개
   const has500 = () =>
     byText(/^500\s*条\/页$/, "span,div,li") ||
@@ -332,7 +346,8 @@ async function prepareSales(target, start, end) {
 }
 // 재고 화면의 표를 읽는다: 합쳐진 칸(rowspan)을 풀고, 스크롤하며 모으고, 다음 페이지로 넘어간다.
 // 형식을 미리 알 수 없으므로 머리글과 칸의 글자를 그대로 돌려준다.
-async function scrapeStock(target) {
+// mayEmpty: 0건일 수 있는 화면이면 暂无数据가 3초 이어질 때 그만 기다린다
+async function scrapeStock(target, mayEmpty = false) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const visible = (e) =>
     e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
@@ -379,7 +394,17 @@ async function scrapeStock(target) {
     [...document.querySelectorAll("table")]
       .filter((t) => visible(t) && /\d{6,}/.test(t.tBodies[0]?.innerText || ""))
       .sort((a, b) => width(b) - width(a))[0];
-  for (let i = 0; i < 80 && !main(); i++) await sleep(250);
+  const nothing = () =>
+    [...document.querySelectorAll("div,span,td,p")].some(
+      (e) =>
+        !e.children.length &&
+        /^暂无数据$/.test((e.innerText || "").trim()) &&
+        visible(e),
+    );
+  for (let i = 0, none = 0; i < 80 && !main() && none < 12; i++) {
+    none = mayEmpty && nothing() ? none + 1 : 0;
+    await sleep(250);
+  }
   const total = () =>
     Number((document.body.innerText.match(/共有?\s*(\d+)\s*条/) || [])[1]) || 0;
   const pager = () =>
@@ -1174,10 +1199,106 @@ function confirmExport({ first, count }) {
 }
 // 이미 열어 둔 판매자 센터 탭을 우선 쓴다: 같은 창의 탭 → 가장 최근에 본 탭 → 없으면 새 탭
 // fresh: 다른 ID로 다시 로그인했을 수 있으므로 열려 있던 화면을 그대로 읽지 않고 새로 연다
+// 화면 맨 위에 보이는 판매점 이름이 고른 판매점인지
+async function headStore(target) {
+  for (let i = 0; i < 60; i++) {
+    const seen = [...document.querySelectorAll("body *")].some(
+      (e) =>
+        !e.children.length &&
+        (e.innerText || "").replace(/\s+/g, " ").trim() === target &&
+        e.getClientRects().length &&
+        e.getBoundingClientRect().top < 85,
+    );
+    if (seen) return { ok: true };
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return { ok: false };
+}
+// 이름이 label(정규식)로 시작하는 탭을 누르고 표가 바뀌어 멈출 때까지 기다린다.
+// expect: 탭에 적힌 상품 수(없으면 null)
+async function selectTab(label) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (e) =>
+    e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
+  const text = (e) => (e.innerText || "").replace(/\s+/g, " ").trim();
+  const re = new RegExp(label);
+  const find = () => {
+    const hits = [
+      ...document.querySelectorAll(
+        '[role="tab"],[data-testid*="tabItem" i],[class*="TAB_tab" i],[class*="tabItem" i],[class*="tab-item" i]',
+      ),
+    ].filter(
+      (e) => visible(e) && re.test(text(e)) && !e.closest("nav,aside,table"),
+    );
+    // 탭 묶음이 아니라 탭 하나: 가장 안쪽 것
+    return hits.find((e) => !hits.some((x) => x !== e && e.contains(x)));
+  };
+  const table = () =>
+    [...document.querySelectorAll("tbody")]
+      .filter(visible)
+      .map((t) => t.innerText)
+      .join("\n");
+  const busy = () =>
+    [
+      ...document.querySelectorAll('[class*="spin" i],[class*="loading" i]'),
+    ].some((e) => visible(e) && e.getBoundingClientRect().height > 10);
+  async function settle(old, limit) {
+    const start = Date.now();
+    for (let last = null, still = 0; Date.now() - start < limit; ) {
+      await sleep(250);
+      const now = table();
+      still = !busy() && now === last ? still + 1 : 0;
+      last = now;
+      // 처음부터 골라져 있던 탭은 표가 바뀌지 않으므로 5초만 기다린다
+      if (still >= 4 && (now !== old || Date.now() - start > 5000)) return;
+    }
+  }
+  for (let i = 0; i < 80 && !find(); i++) await sleep(250);
+  if (!find()) return { ok: false };
+  await settle(null, 8000);
+  const old = table();
+  for (const type of ["mousedown", "mouseup", "click"])
+    find().dispatchEvent(
+      new MouseEvent(type, { bubbles: true, cancelable: true, view: window }),
+    );
+  await settle(old, 12000);
+  // 표 아래 건수가 탭의 상품 수와 같아질 때까지 더 기다린다(표가 늦게 바뀌는 경우)
+  const goods = Number(
+    /商品数\s*(\d+)/.exec(text(find() || document.body))?.[1],
+  );
+  const total = () =>
+    Number(/共有?\s*(\d+)\s*条/.exec(document.body.innerText)?.[1] || 0);
+  if (goods >= 0) {
+    for (let i = 0; i < 60 && total() !== goods; i++) await sleep(250);
+    await settle(null, 8000);
+  }
+  // 앞 탭에서 넘긴 페이지가 남아 있으면 1페이지로 돌린다
+  const first = [...document.querySelectorAll('[class*="PGT_pagerItem"]')].find(
+    (e) => visible(e) && text(e) === "1",
+  );
+  if (first && !/PGT_pagerItemActive/.test(first.className)) {
+    const before = table();
+    first.click();
+    await settle(before, 12000);
+  }
+  const tab = find();
+  // 밑줄 탭은 골라진 표시(TAB_active)를 확인한다. 점수 구간 탭은 상품 수로 확인한다
+  const line = tab?.closest('[class*="TAB_tabItem"]');
+  const count = /商品数\s*(\d+)/.exec(tab ? text(tab) : "");
+  return {
+    ok: !!tab && (!!count || !line || /TAB_active/.test(line.className)),
+    expect: count ? Number(count[1]) : null,
+  };
+}
 async function sellerTab(windowId, fresh) {
   // 상품 수집 뒤 상품 목록에 남은 탭도 다시 쓴다(홈으로 돌려보낸다)
   const tabs = await chrome.tabs.query({
-    url: [home + "*", ...Object.values(agentPages).map((p) => p + "*")],
+    url: [
+      home + "*",
+      ...[...Object.values(agentPages), surveyPages.quality].map(
+        (p) => p + "*",
+      ),
+    ],
   });
   tabs.sort(
     (a, b) =>
@@ -1195,6 +1316,189 @@ async function sellerTab(windowId, fresh) {
       ? {}
       : { url: home }),
   });
+}
+// 반품·이상·검사결과·품질 화면. surveyPage는 화면이 바뀌었을 때 구조만 다시 읽는다. 탭과 날짜 조회만 누르고 다른 버튼은 누르지 않는다
+const surveyPages = {
+  returns: home + "wms/stock-mgt/return-order-mgt",
+  exceptions: home + "wms/exception/notice",
+  qc: home + "wms/qc-detail",
+  quality: agent + "main/quality/dashboard",
+};
+// 종류마다 눌러서 읽을 탭. 이름은 화면의 글자, 정규식은 찾는 데 쓴다
+const issueTabs = {
+  qc: [
+    ["抽检不合格", "^抽检不合格"],
+    ["抽检完成", "^抽检完成"],
+  ],
+  // 상품 수까지 적힌 상자를 찾아야 탭이 바뀐 것을 건수로 확인할 수 있다. 뒤의 두 수는 점수 구간
+  quality: [
+    ["品质分＜60", "^品质分\\s*[＜<]\\s*60.*商品数\\s*\\d", 0, 60],
+    ["60≤品质分＜70", "^60\\s*≤.*商品数\\s*\\d", 60, 70],
+    ["70≤品质分＜90", "^70\\s*≤.*商品数\\s*\\d", 70, 90],
+    ["90≤品质分≤100", "^90\\s*≤.*商品数\\s*\\d", 90, 100],
+  ],
+};
+async function surveyPage(pickDates) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const visible = (e) =>
+    e.getClientRects().length && getComputedStyle(e).visibility !== "hidden";
+  const text = (e) => (e.innerText || "").replace(/\s+/g, " ").trim();
+  const all = (sel, root = document) =>
+    [...root.querySelectorAll(sel)].filter(visible);
+  const box = (e) => {
+    const r = e.getBoundingClientRect();
+    return [r.left, r.top, r.width, r.height].map(Math.round);
+  };
+  const html = (e, n) => (e ? e.outerHTML.slice(0, n) : "");
+  const press = (e) => {
+    for (const type of ["mousedown", "mouseup", "click"])
+      e.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, view: window }),
+      );
+  };
+  // 화면 글자가 1.5초 동안 그대로일 때까지(최대 limit)
+  async function settle(limit = 12000) {
+    const until = Date.now() + limit;
+    for (let last = null, still = 0; Date.now() < until && still < 5; ) {
+      await sleep(300);
+      const now = document.body.innerText;
+      still = now === last ? still + 1 : 0;
+      last = now;
+    }
+  }
+  // 왼쪽 메뉴가 아닌 본문의 탭
+  const tabs = () => {
+    const found = all(
+      '[role="tab"],[data-testid*="tabItem" i],[class*="TAB_tab" i],[class*="tabItem" i],[class*="tab-item" i]',
+    ).filter(
+      (e) => text(e) && text(e).length < 40 && !e.closest("nav,aside,td,th"),
+    );
+    // 겹친 요소는 바깥 것 하나만
+    return found.filter((e) => !found.some((x) => x !== e && x.contains(e)));
+  };
+  const read = () => ({
+    tables: all("table")
+      .slice(0, 8)
+      .map((t) => ({
+        box: box(t),
+        head: [...(t.tHead?.rows || [])].map((r) => [...r.cells].map(text)),
+        count: t.tBodies[0]?.rows.length || 0,
+        rows: [...(t.tBodies[0]?.rows || [])]
+          .filter(visible)
+          .slice(0, 3)
+          .map((r) =>
+            [...r.cells].map((c) => (c.innerText || "").trim().slice(0, 300)),
+          ),
+        html: html(
+          [...(t.tBodies[0]?.rows || [])].find((r) => visible(r) && text(r)),
+          3000,
+        ),
+      })),
+    total: document.body.innerText.match(/共有?\s*\d+\s*[条项][^\n]{0,30}/g),
+    pager: html(all('[class*="pagination" i],[class*="PGT_" i]')[0], 3000),
+    body: document.body.innerText.slice(0, 5000),
+  });
+  const out = { steps: [], views: [] };
+  await settle(20000);
+  Object.assign(out, {
+    url: location.origin + location.pathname,
+    title: document.title,
+    size: [innerWidth, innerHeight],
+    frames: all("iframe").map((f) => (f.src || "").split("?")[0]),
+    tabs: tabs().map((e) => ({ text: text(e), box: box(e) })),
+    tabHtml: html(tabs()[0]?.parentElement, 3000),
+    inputs: all("input")
+      .slice(0, 40)
+      .map((e) => ({ hint: e.placeholder, value: e.value, box: box(e) })),
+    buttons: [...new Set(all("button").map(text).filter(Boolean))].slice(0, 60),
+    dialogs: all('[role="dialog"],[class*="modal" i]')
+      .slice(0, 3)
+      .map((e) => text(e).slice(0, 300)),
+    // 탭을 못 찾았을 때를 위한 본문 글자와 위치
+    words: all("body *")
+      .filter((e) => !e.children.length && text(e) && !e.closest("table"))
+      .slice(0, 200)
+      .map((e) => [e.tagName, text(e).slice(0, 50), ...box(e)]),
+  });
+  if (/^\/(login|auth)/.test(location.pathname)) return out;
+  if (pickDates) {
+    const input = all("input").find(
+      (e) =>
+        /日期|时间|date/i.test(e.placeholder + " " + e.value) ||
+        /\d{4}[-/]\d\d[-/]\d\d/.test(e.value),
+    );
+    if (!input) out.steps.push("날짜 칸 못 찾음");
+    else {
+      out.dateBox = html(input.parentElement?.parentElement, 2000);
+      input.focus();
+      press(input);
+      await sleep(1200);
+      const days = () =>
+        all("td").filter(
+          (e) =>
+            /^\d{1,2}$/.test(text(e)) &&
+            e.getAttribute("aria-disabled") !== "true" &&
+            !/disabled|out/i.test(
+              e.className + (e.firstElementChild?.className || ""),
+            ),
+        );
+      out.calendar = html(
+        days()[0]?.closest('[class*="picker" i],[class*="calendar" i]') ||
+          days()[0]?.closest("table")?.parentElement,
+        6000,
+      );
+      const leaf = (e) => {
+        while (e?.firstElementChild) e = e.firstElementChild;
+        return e;
+      };
+      if (days().length) {
+        const month = days()[0].closest("table");
+        const cells = () => days().filter((e) => e.closest("table") === month);
+        press(leaf(cells()[0]));
+        await sleep(500);
+        const last = cells()[Math.min(6, cells().length - 1)];
+        if (last) press(leaf(last));
+        await sleep(500);
+        const ok = all("button").find((b) => /^(确认|确定)$/.test(text(b)));
+        // 달력 안의 확인 버튼만 누른다
+        if (ok && ok.closest('[class*="picker" i],[class*="calendar" i]'))
+          press(ok);
+        await sleep(500);
+        out.steps.push("고른 날짜 " + input.value);
+        const query = all("button").find((b) => /^(查询|搜索)$/.test(text(b)));
+        if (query) {
+          query.click();
+          await sleep(1000);
+          await settle();
+          out.steps.push("조회");
+        } else out.steps.push("조회 버튼 못 찾음");
+      } else out.steps.push("달력 못 찾음");
+    }
+  }
+  out.views.push({ tab: "", ...read() });
+  const names = tabs().map(text).slice(0, 10);
+  for (let i = 0; i < names.length; i++) {
+    const tab = tabs()[i];
+    if (!tab) break;
+    press(tab);
+    await sleep(1000);
+    await settle();
+    out.views.push({
+      tab: names[i],
+      path: location.pathname,
+      inner: tabs().map(text), // 탭 안에 또 탭이 있는지
+      ...read(),
+    });
+  }
+  out.api = [
+    ...new Set(
+      performance
+        .getEntriesByType("resource")
+        .filter((e) => /fetch|xmlhttprequest/.test(e.initiatorType))
+        .map((e) => e.name.split("?")[0]),
+    ),
+  ].slice(-60);
+  return out;
 }
 async function run(command, sender) {
   if (command.action === "diagnose")
@@ -1292,9 +1596,94 @@ async function run(command, sender) {
       }
     }
   }
+  if (action === "survey") {
+    const page = surveyPages[command.page];
+    if (!page) throw Error("action");
+    await chrome.tabs.update(tabId, { url: page });
+    await wait(1500);
+    let entered = 0;
+    for (let i = 0; i < 60; i++) {
+      await wait(500);
+      const p = await path();
+      if (p === page) break;
+      if (p?.startsWith(loginPage)) break;
+      if (p?.startsWith(agent + "auth/") && entered < 2 && i % 8 === 4) {
+        entered++;
+        await inject(enterAgent);
+      } else if (p?.startsWith(agent) && !p.includes("/auth/") && i % 10 === 9)
+        await chrome.tabs.update(tabId, { url: page });
+    }
+    // 다른 화면으로 넘어갔어도 어디서 막혔는지 알 수 있게 그대로 읽는다
+    return inject(surveyPage, command.page === "exceptions");
+  }
   // 상품 기본정보: 판매자 센터에서 판매점을 바꾼 뒤 상품 목록으로 간다
-  if (Object.hasOwn(agentPages, action)) {
-    const page = agentPages[action];
+  const issue =
+    action === "issue" && Object.hasOwn(surveyPages, command.page)
+      ? command.page
+      : "";
+  // 반품·이상·검사결과·품질: 기간을 넣거나 탭을 차례로 눌러 표를 읽는다
+  async function readIssue() {
+    const { start, end } = command;
+    const out = { sets: [], steps: [] };
+    if (issue === "returns" || issue === "exceptions") {
+      let got = await inject(prepareSales, target, start, end, true);
+      // 종료 시각이 0시로 들어가면 마지막 날이 빠지므로 다음 날 0시까지로 다시 고른다
+      if (got.verified && /[~～].*\b00:00(:00)?\s*$/.test(got.value)) {
+        const next = new Date(Date.parse(end) + 86400000);
+        out.steps.push(...got.steps);
+        got = await inject(
+          prepareSales,
+          target,
+          start,
+          next.toISOString().slice(0, 10),
+          true,
+        );
+      }
+      out.steps.push(...got.steps);
+      out.value = got.value;
+      if (!got.verified) {
+        lastShape = { calendar: got.calendar, value: got.value };
+        throw Error("issueDates · " + (got.value || got.steps.join(" / ")));
+      }
+    }
+    // tabs: 고른 탭만(검사결과·품질). 없으면 모든 탭
+    const tabs = (issueTabs[issue] || [["", ""]]).filter(
+      ([tab]) => !command.tabs || command.tabs.includes(tab),
+    );
+    if (!tabs.length) throw Error("issueTab");
+    for (const [tab, label, from, to] of tabs) {
+      let got, page;
+      // 앞 탭의 표가 남은 채 읽었으면 탭을 다시 누르고 읽는다
+      for (let i = 0; i < 3; i++) {
+        if (label) {
+          got = await inject(selectTab, label);
+          if (!got.ok) throw Error("issueTab · " + tab);
+        }
+        page = await inject(scrapeStock, target, true);
+        const col = page.head.findIndex((h) => /^品质分/.test(h));
+        const stale =
+          (got?.expect != null &&
+            got.expect !== (page.total || page.rows.length)) ||
+          (to &&
+            page.rows.some((r) => {
+              const score = parseFloat(r[col]);
+              return score < from - 0.1 || score > to + 0.1;
+            }));
+        if (!stale) break;
+        out.steps.push(tab + " 다시 읽기");
+        await wait(2000);
+      }
+      const { head, rows, total, diag } = page;
+      if (got?.expect != null && got.expect !== (total || rows.length))
+        throw Error(
+          "issueTab · " + tab + " " + (total || rows.length) + "/" + got.expect,
+        );
+      out.sets.push({ tab, head, rows, total, end: diag?.end || "" });
+    }
+    return out;
+  }
+  if (issue || Object.hasOwn(agentPages, action)) {
+    const page = issue ? surveyPages[issue] : agentPages[action];
     if ((await path()) !== shipping) {
       await chrome.tabs.update(tabId, { url: shipping });
       await ready();
@@ -1355,9 +1744,29 @@ async function run(command, sender) {
     for (let i = 0; i < 100; i++) {
       await wait(500);
       const p = await path();
+      if (p === page && !page.startsWith(agent)) {
+        // 다른 판매점의 자료를 읽지 않도록 화면 위의 이름을 확인한다
+        if (!(await inject(headStore, target)).ok) throw Error("issueStore");
+        return { ...(await readIssue()), storeOk: true };
+      }
       if (p === page) {
         // agentseller는 판매자 센터의 판매점 전환을 따라오지 않으므로 여기서도 바꾼다
-        const agentStore = await switchAgent(page);
+        let agentStore = await switchAgent(page);
+        // 화면이 늦게 떠 판매점 메뉴를 못 열었으면 화면을 새로 열고 다시 시도한다
+        for (let k = 0; issue && agentStore.error && k < 2; k++) {
+          await chrome.tabs.update(tabId, { url: page });
+          await wait(3000);
+          for (let n = 0; n < 40 && (await path()) !== page; n++)
+            await wait(500);
+          agentStore = await switchAgent(page);
+        }
+        if (issue) {
+          if (!agentStore.ok)
+            throw Error(
+              "agentStore · " + (agentStore.current || agentStore.error || ""),
+            );
+          return { ...(await readIssue()), storeOk: true };
+        }
         const out =
           action === "goods"
             ? await inject(readGoods, target)
@@ -1437,7 +1846,7 @@ async function run(command, sender) {
 const localApp = "http://127.0.0.1:4318";
 const webApp = "https://temu.ros2sin2026.workers.dev";
 const localPaths =
-  /^\/api\/(me|latest|log|stats|accounts(\/(check|diag))?|chrome|details|sync|(products|sales)(\/watch)?|stock)$/;
+  /^\/api\/(me|latest|log|stats|accounts(\/(check|diag))?|chrome|details|sync|(products|sales)(\/watch)?|stock|issues)$/;
 const calls = new Map(); // 답을 기다리는 요청
 async function callLocal(command) {
   const { action, call, path, method, headers, body, file } = command;

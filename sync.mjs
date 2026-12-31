@@ -19,7 +19,7 @@ const server = spawn(
 );
 try {
   const data = {};
-  for (const name of ["latest", "products", "sales", "stock"]) {
+  for (const name of ["latest", "products", "sales", "stock", "issues"]) {
     let res;
     for (let i = 0; !res; i++) {
       if (server.exitCode !== null || i > 50)

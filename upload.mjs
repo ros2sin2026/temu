@@ -37,11 +37,17 @@ export async function upload(
   if (off.length) {
     const mine = {},
       web = {};
-    for (const name of ["latest", "products", "sales", "stock"]) {
+    for (const name of Object.keys(texts)) {
       const res = await fetch(new URL("/api/" + name, target), {
         headers: { ...headers, Cookie: cookie },
         redirect: "error",
       });
+      // 웹이 반품·품질 자료를 모르는 이전 버전이면 비어 있는 것으로 본다
+      if (name === "issues" && res.status === 404) {
+        web[name] = {};
+        mine[name] = JSON.parse(texts[name]);
+        continue;
+      }
       // 웹 자료를 못 읽었는데 올리면 끈 계정의 자료가 웹에서 사라진다
       if (!res.ok) throw Error(name + " 웹 자료 읽기 실패 · " + res.status);
       web[name] = await res.json();
@@ -76,6 +82,11 @@ export async function upload(
       body,
       redirect: "error",
     });
+    // 웹을 다시 배포하기 전에는 받을 곳이 없다. 나머지 자료의 싱크는 막지 않는다
+    if (name === "issues" && res.status === 404) {
+      log("issues · 웹이 이전 버전이라 건너뜀(npm run deploy 필요)");
+      continue;
+    }
     if (!res.ok) throw Error(name + " 올리기 실패 · " + res.status);
     log(name + " · " + Math.ceil(Buffer.byteLength(body) / 1024) + "KB");
   }

@@ -1,11 +1,12 @@
 // 관리자 센터에서 만드는 조회 사용자. KV에 권한(user:아이디)과 비밀번호 해시(pass:아이디)를 따로 둔다.
 // 따로 두면 권한과 비밀번호를 잇달아 바꿔도 서로 덮어쓰지 않는다.
-// 앞의 네 개는 메뉴(서버가 자료를 막는다), 뒤의 세 개는 기능이다
+// 앞의 다섯 개는 메뉴(서버가 자료를 막는다), 뒤의 세 개는 기능이다
 export const VIEWS = [
   "orders",
   "inventory",
   "products",
   "sales",
+  "issues",
   "accounts",
   "collection",
   "export",

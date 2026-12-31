@@ -1,6 +1,6 @@
 import React, { useState } from "react";
-import { readStores, reportRead } from "./stores";
-import { local } from "./local";
+import { readStores, reportRead, surveyPages } from "./stores";
+import { CLOUD, local } from "./local";
 
 // "코드 · 자세한 내용"을 안내 문구로 바꾼다. 모르는 코드면 빈 값
 export function loginError(L, message) {
@@ -56,6 +56,18 @@ export function Logins({
       ),
     );
   };
+  const survey = () =>
+    work(() =>
+      navigator.locks.request(
+        "temu-collect",
+        { ifAvailable: true },
+        async (lock) => {
+          if (!lock) throw Error("busy");
+          const failed = await surveyPages((n) => setMsg(T.surveying(n)));
+          setMsg(T.surveyed(failed));
+        },
+      ),
+    );
   const save = () =>
     work(async () => {
       const res = await local("/api/accounts", {
@@ -121,6 +133,19 @@ export function Logins({
             {busy === "login" ? T.reading : T.read}
           </button>
         </form>
+      )}
+      {!CLOUD && (
+        <div className="acctedit">
+          <button
+            className="pick secondary small"
+            disabled={!connected || !!busy}
+            title={T.surveyHint}
+            onClick={survey}
+          >
+            {T.survey}
+          </button>
+          <span className="dim">{T.surveyHint}</span>
+        </div>
       )}
       {!connected && <p role="alert">{L.collectNeedsExt}</p>}
       {msg && (

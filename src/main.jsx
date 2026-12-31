@@ -25,6 +25,9 @@ import { PageCount } from "./PageCount.jsx";
 import { AutoSync } from "./AutoSync.jsx";
 import { Bell } from "./Bell.jsx";
 import { shortages } from "./stockSheet";
+import { collectIssue } from "./stores";
+import { DATED, ISSUE_KINDS } from "./issueSheet";
+import { Issues } from "./Issues.jsx";
 import { lastRows, savedTimes } from "./lastCollect";
 import { BatchCollect } from "./BatchCollect.jsx";
 import { CLOUD, LOCAL_APP, local, localState } from "./local";
@@ -252,7 +255,7 @@ function Table({
   );
 }
 const FEATURES = ["accounts", "collection", "export"]; // 메뉴 말고 켜고 끌 수 있는 기능
-const ITEMS = ["orders", "inventory", "products", "sales"];
+const ITEMS = ["orders", "inventory", "products", "sales", "issues"];
 // 수집 관리 아래 메뉴: 발주 수집(기존 수집 관리) · 상품 수집 · 매출 수집
 const COLLECT = [
   "collection",
@@ -446,7 +449,7 @@ function SalesCollect({ L, sales, connected, busy, names, onCollect }) {
   const today = ymd(new Date());
   const ago = (n) => ymd(new Date(Date.now() - n * 86400000));
   const [range, setRange] = useState({ start: ago(7), end: ago(1) });
-  const [daily, setDaily] = useState(true); // 하루씩 나눠 수집(매출 분석은 이 자료만 쓴다)
+  const [daily, setDaily] = useState(false); // 하루씩 나눠 수집(매출 분석은 이 자료만 쓴다)
   const period = {
     daily,
     ...(preset === ""
@@ -1320,9 +1323,27 @@ function App() {
   useEffect(() => {
     loadStock();
   }, []);
+  // 반품·이상·검사결과·품질
+  const [issues, setIssues] = useState({});
+  const loadIssues = (get = fetch) =>
+    get("/api/issues", { headers: { "X-Temu": "1" } })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then(setIssues)
+      .catch(() => {});
+  useEffect(() => {
+    loadIssues();
+  }, []);
   const lowStock = useMemo(() => shortages(stock, products), [stock, products]);
   // 로그인 ID 문제는 어느 수집에서나 같은 말로 알린다
-  const collectError = (e) => loginError(L, e) || L.prod.collectFailed(e);
+  const collectError = (e) => {
+    const [code, ...rest] = e.split(" · ");
+    const text = L.issue.errors[code];
+    return (
+      loginError(L, e) ||
+      (text && text + (rest.length ? " (" + rest.join(" · ") + ")" : "")) ||
+      L.prod.collectFailed(e)
+    );
+  };
   // 등록한 Temu 로그인 ID(관리자만). 아직 수집하지 않은 판매점도 수집 화면에 나오게 한다
   const [logins, setLogins] = useState([]);
   const loadLogins = async () => {
@@ -1383,15 +1404,16 @@ function App() {
   async function collectOne(
     kind,
     only,
-    { mode, period, pages = 1 } = {},
+    { mode, period, issuePeriod, tabs, pages = 1 } = {},
     prefix = "",
   ) {
-    const doing = {
-      orders: "",
-      goods: L.prod.collecting,
-      sales: L.salesC.collecting,
-      stock: L.stockV.collecting,
-    }[kind];
+    const doing =
+      {
+        orders: "",
+        goods: L.prod.collecting,
+        sales: L.salesC.collecting,
+        stock: L.stockV.collecting,
+      }[kind] ?? L.issue.collecting(L.issue.kinds[kind]);
     const id = logins[login - 1]?.id;
     let step = "";
     const progress = (i, name) => {
@@ -1407,6 +1429,17 @@ function App() {
           if (!lock) throw Error("busy");
           if (kind === "goods") return collectProducts(progress, only, id);
           if (kind === "stock") return collectStock(progress, only, id);
+          if (ISSUE_KINDS.includes(kind))
+            return collectIssue(
+              kind,
+              progress,
+              only,
+              {
+                period: DATED[kind] ? issuePeriod : undefined,
+                tabs: tabs?.[kind],
+              },
+              id,
+            );
           if (kind === "sales")
             return collectSales(
               progress,
@@ -1447,6 +1480,7 @@ function App() {
       }
       const ok = results.filter((r) => !r.error);
       if (kind === "stock") await loadStock(local);
+      if (ISSUE_KINDS.includes(kind)) await loadIssues(local);
       if (kind === "sales") {
         await loadSales(local);
         rememberEmpty(ok);
@@ -1457,7 +1491,8 @@ function App() {
         });
         if (res.ok) setProducts(await res.json());
       }
-      const text = { goods: L.prod, sales: L.salesC, stock: L.stockV }[kind];
+      const text =
+        { goods: L.prod, sales: L.salesC, stock: L.stockV }[kind] || L.issue;
       return {
         msg: ok.length ? text.collected(ok) : "",
         error: results
@@ -2196,6 +2231,7 @@ function App() {
                 products,
                 sales,
                 stock,
+                issues,
               }),
             )}
             onCollect={collectBatch}
@@ -2323,6 +2359,14 @@ function App() {
             stores={scopeIds.map((id) => storeName(id)).filter(Boolean)}
             multi={can("accounts") && scopeIds.length > 1}
             onCollect={!admin ? null : () => goCollect("collectStock")}
+          />
+        ) : view === "issues" ? (
+          <Issues
+            {...{ L, issues }}
+            alias={(name) => aliasOf(L, name)}
+            stores={scopeIds.map((id) => storeName(id)).filter(Boolean)}
+            multi={can("accounts") && scopeIds.length > 1}
+            onCollect={!admin ? null : () => goCollect("collectBatch")}
           />
         ) : view === "sales" ? (
           <Sales

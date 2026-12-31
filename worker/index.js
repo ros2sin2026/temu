@@ -8,6 +8,7 @@ const DATASETS = {
   products: "products",
   sales: "sales",
   stock: "inventory",
+  issues: "issues",
   stores: "admin",
   history: "admin",
 };

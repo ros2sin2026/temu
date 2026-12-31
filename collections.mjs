@@ -11,6 +11,10 @@ const OLD = {
   details: "details",
   sales: "sales",
   stock: "stock",
+  returns: "returns",
+  exceptions: "exceptions",
+  qc: "qc",
+  quality: "quality",
 };
 async function entries(dir) {
   try {

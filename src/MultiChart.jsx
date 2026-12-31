@@ -5,7 +5,7 @@ const SLICES = 5;
 const pct = (v, all) => (all ? ((v / all) * 100).toFixed(1) + "%" : "–");
 
 // 도넛 조각: 12시에서 시계 방향. 한 조각이 전부면 원 두 개로 그린다.
-function arc(from, to, R = 70, r = 44) {
+export function arc(from, to, R = 70, r = 44) {
   const at = (t, rad) => {
     const a = t * 2 * Math.PI - Math.PI / 2;
     return (

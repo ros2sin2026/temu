@@ -41,7 +41,7 @@ export function keepWeb(mine, web, names) {
       }),
   ];
   const out = { latest: { accounts, conflicts: conflictsOf(accounts) } };
-  for (const key of ["products", "sales", "stock"])
+  for (const key of ["products", "sales", "stock", "issues"])
     out[key] = Object.fromEntries([
       ...Object.entries(mine[key] || {}).filter(([n]) => !off.has(n)),
       ...Object.entries(web[key] || {}).filter(([n]) => off.has(n)),

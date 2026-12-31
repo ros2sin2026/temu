@@ -1,12 +1,22 @@
 // 일괄 수집 화면의 '최근 수집' 표: 항목마다 가장 최근 결과 한 줄
-export const COLLECT_KINDS = ["orders", "goods", "sales", "stock"];
-const fileAt = (file) => {
+import { ISSUE_KINDS } from "./issueSheet.js";
+export const COLLECT_KINDS = [
+  "orders",
+  "goods",
+  "sales",
+  "stock",
+  ...ISSUE_KINDS,
+];
+export const fileAt = (file) => {
   const m = /__(\d{4}-\d\d-\d\d)-(\d\d)(\d\d)/.exec(file || "");
   return m ? `${m[1]} ${m[2]}:${m[3]}` : "";
 };
 const latest = (list) => list.filter(Boolean).sort().at(-1) || "";
 // 저장된 자료의 수집 시각: { orders: [{ name, at }], ... }. 자료가 없는 판매점은 뺀다
-export function savedTimes(names, { accounts, products, sales, stock }) {
+export function savedTimes(
+  names,
+  { accounts, products, sales, stock, issues = {} },
+) {
   const at = {
     orders: (name) =>
       latest(
@@ -17,6 +27,12 @@ export function savedTimes(names, { accounts, products, sales, stock }) {
     goods: (name) => fileAt(products[name]?.file),
     sales: (name) => latest((sales[name] || []).map((f) => fileAt(f.file))),
     stock: (name) => fileAt(stock[name]?.file),
+    ...Object.fromEntries(
+      ISSUE_KINDS.map((kind) => [
+        kind,
+        (name) => fileAt(issues[name]?.[kind]?.file),
+      ]),
+    ),
   };
   return Object.fromEntries(
     COLLECT_KINDS.map((kind) => [

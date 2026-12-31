@@ -33,6 +33,12 @@ import {
 } from "./src/stats.js";
 import { sameData } from "./src/salesDays.js";
 import { parseStock } from "./src/stockSheet.js";
+import {
+  DATED,
+  ISSUE_KINDS,
+  checkIssue,
+  mergeIssue,
+} from "./src/issueSheet.js";
 import { verifyStore } from "./src/verify.js";
 import { matchLogin, registerLogin } from "./src/accounts.js";
 import { checkOff, conflictsOf, syncPlan } from "./src/autoSync.js";
@@ -181,6 +187,7 @@ function syncWeb(login) {
       products: await products(),
       sales: await sales(),
       stock: await stock(),
+      issues: await issues(),
     };
     for (const k in data) data[k] = JSON.stringify(data[k]);
     await upload(data, process.env, (line) => log("  " + line), keep);
@@ -589,6 +596,105 @@ async function stats() {
   });
   return events.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }
+// 반품·이상·검사결과·품질: { 판매점: { 종류: { file, sets, periods } } }
+async function issues() {
+  const out = {};
+  for (const kind of ISSUE_KINDS) {
+    const stores = new Map();
+    for (const { file, path } of await files(kind)) {
+      const m = /^(.+)__\d{4}-\d\d-\d\d-\d{9}\.json$/.exec(file);
+      if (m) stores.set(m[1], [...(stores.get(m[1]) || []), { file, path }]);
+    }
+    for (const [name, list] of stores) {
+      const saved = [];
+      for (const { file, path } of list)
+        saved.push({ file, ...JSON.parse(await readFile(path, "utf8")) });
+      (out[name] ||= {})[kind] = mergeIssue(kind, saved);
+    }
+  }
+  return out;
+}
+async function saveIssue(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 20 * 1024 * 1024) throw Error("too large");
+    chunks.push(chunk);
+  }
+  const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  const { name, kind } = body || {};
+  if (
+    !validName(name) ||
+    !ISSUE_KINDS.includes(kind) ||
+    !Array.isArray(body.sets)
+  )
+    throw Error("bad");
+  if (!body.storeOk) throw Error("issueStore");
+  const text = (list) =>
+    []
+      .concat(list || [])
+      .map((c) => String(c ?? "").slice(0, 2000))
+      .slice(0, 80);
+  const sets = body.sets.slice(0, 10).map((s) => ({
+    tab: String(s.tab || "").slice(0, 60),
+    head: text(s.head),
+    rows: (s.rows || []).slice(0, 20000).map(text),
+    total: Number(s.total) || 0,
+  }));
+  const day = /^\d{4}-\d\d-\d\d$/;
+  const { start, end } = body.period || {};
+  if (DATED[kind] && !(day.test(start) && day.test(end) && start <= end))
+    throw Error("issueDates");
+  let short;
+  try {
+    short = checkIssue(kind, sets);
+  } catch (e) {
+    // 저장하지 않은 자료는 원인을 찾을 수 있게 판매점마다 최근 것 하나만 남긴다
+    await writeFile(
+      await pathFor(kind, name, ".diag-" + name + ".json"),
+      JSON.stringify({ at: stamp(), failed: e.message, sets }, null, 1),
+      { mode: 0o600 },
+    );
+    throw e;
+  }
+  // 상품 번호가 다른 판매점과 더 많이 겹치면 판매점이 바뀌지 않은 것이다
+  const ids = new Set(
+    sets.flatMap((s) => s.rows.join(" ").match(/\d{6,14}/g) || []),
+  );
+  const same = {};
+  for (const [store, set] of await knownIds())
+    same[store] = [...ids].filter((x) => set.has(x)).length;
+  const other = Object.keys(same).find(
+    (s) => s !== name && same[s] > (same[name] || 0),
+  );
+  const rows = sets.reduce((n, s) => n + s.rows.length, 0);
+  log(
+    kind,
+    "·",
+    name,
+    "· " +
+      sets
+        .map((s) => (s.tab ? s.tab + " " : "") + s.rows.length + "행")
+        .join(" / "),
+    DATED[kind] ? "· " + start + "~" + end : "",
+    short.length ? "· 덜 읽음 " + short.join(", ") : "",
+  );
+  if (other) throw Error("issueStore · " + other + "의 자료로 보입니다");
+  const file = name + "__" + stamp() + ".json";
+  await writeFile(
+    await pathFor(kind, name, file),
+    JSON.stringify({
+      name,
+      kind,
+      ...(DATED[kind] ? { period: { start, end } } : {}),
+      sets,
+    }),
+    { mode: 0o600 },
+  );
+  log("  저장 ·", file);
+  return { name, file, rows, short };
+}
 async function saveStock(req) {
   const chunks = [];
   let size = 0;
@@ -955,6 +1061,22 @@ const server = createServer(async (req, res) => {
         );
         return reply(200, {});
       }
+      // 새로 수집할 화면의 구조(최근 것 하나). 이 Mac에만 두고 웹에는 올리지 않는다
+      if (path === "/api/survey" && req.method === "POST" && trusted) {
+        let text = "";
+        for await (const chunk of req) {
+          text += chunk;
+          if (text.length > 5000000) return reply(413, {});
+        }
+        const body = { at: stamp(), ...JSON.parse(text) };
+        await writeFile(
+          join(accountFolder, ".survey.json"),
+          JSON.stringify(body, null, 1),
+          { mode: 0o600 },
+        );
+        log("화면 구조 저장 · account/.survey.json");
+        return reply(200, {});
+      }
       // 수집 전: 지금 Chrome에 로그인된 판매점들이 등록된 로그인 ID와 맞는지 본다
       if (path === "/api/accounts/check" && req.method === "POST" && trusted) {
         try {
@@ -1006,6 +1128,15 @@ const server = createServer(async (req, res) => {
       if (path === "/api/stock" && req.method === "POST" && trusted) {
         try {
           return reply(200, await saveStock(req));
+        } catch (e) {
+          return reply(422, { error: e.message.split("\n")[0] });
+        }
+      }
+      if (path === "/api/issues" && req.method === "GET")
+        return reply(200, await issues());
+      if (path === "/api/issues" && req.method === "POST" && trusted) {
+        try {
+          return reply(200, await saveIssue(req));
         } catch (e) {
           return reply(422, { error: e.message.split("\n")[0] });
         }
